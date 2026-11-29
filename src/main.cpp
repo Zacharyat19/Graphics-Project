@@ -20,6 +20,8 @@ static GLuint quad_vao = 0;
 static glm::vec2 mouse_pos;
 static bool needs_repaint = true;
 
+static float eta = 0.01f;
+
 struct PanInfo
 {
 	bool enabled;
@@ -137,6 +139,7 @@ static void display()
 	
 	glm::mat4 invView = glm::inverse(camera.projection() * camera.view());
 	glUniformMatrix4fv(glGetUniformLocation(raytrace_shader->id(), "uInvViewProj"), 1, GL_FALSE, glm::value_ptr(invView));
+	glUniform1f(glGetUniformLocation(raytrace_shader->id(), "uEta"), eta);
 
 	glBindVertexArray(quad_vao);
 	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
@@ -170,6 +173,20 @@ static void on_key(GLFWwindow *window, int key, int scancode, int action, int mo
 	case GLFW_KEY_P:
 		camera.set_type(camera.type() == Camera::ORTHOGRAPHIC ? Camera::PERSPECTIVE : Camera::ORTHOGRAPHIC);
 		repaint();
+		break;
+	case GLFW_KEY_UP:
+		if(eta < 0.5f)
+		{
+			eta = eta * 2.0f;
+			repaint();
+		}
+		break;
+	case GLFW_KEY_DOWN:
+		if(eta > 0.002f)
+		{
+			eta = eta / 2.0f;
+			repaint();
+		}
 		break;
 	}
 }
