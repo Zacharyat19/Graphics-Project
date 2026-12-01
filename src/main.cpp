@@ -12,16 +12,19 @@
 #include <cstdlib>
 
 static GLFWwindow *window;
-static Camera camera;
+static Camera camera;  // orbit camera around the origin
 
-static ShaderProgram *raytrace_shader = nullptr;
-static GLuint quad_vao = 0;
+static ShaderProgram *raytrace_shader = nullptr;  // quad.vert + raytrace.frag
+static GLuint quad_vao = 0;  // empty VAO used to draw the full-screen quad
 
-static glm::vec2 mouse_pos;
-static bool needs_repaint = true;
+static glm::vec2 mouse_pos;  // last mouse position, in window pixels
+static bool needs_repaint = true;  // redraw only when something changes
 
+// Step size for fixed-step ray marching. Changed with the Up/Down arrow keys
+// and sent to the shader as the uniform uEta.
 static float eta = 0.01f;
 
+// State for Ctrl + left-drag panning: where the camera was when the drag started
 struct PanInfo
 {
 	bool enabled;
@@ -54,8 +57,10 @@ int main()
 	load_shaders();
 
 	// Core profile needs a VAO bound to draw, even with no vertex attributes.
+	// The quad's corners are generated in quad.vert from gl_VertexID.
 	glGenVertexArrays(1, &quad_vao);
 
+	// Input callbacks
 	glfwSetFramebufferSizeCallback(window, on_resize);
 	glfwSetKeyCallback(window, on_key);
 	glfwSetMouseButtonCallback(window, on_mouse_button);
@@ -70,6 +75,7 @@ int main()
 
 	glfwShowWindow(window);
 
+	// Main loop: sleep until there is input, and redraw only when needed
 	while (!glfwWindowShouldClose(window))
 	{
 		if (needs_repaint)
@@ -83,13 +89,15 @@ int main()
 	return 0;
 }
 
+// Opens an 800x600 window with an OpenGL 3.3 core context and loads the
+// OpenGL functions with GLAD.
 static void create_window_and_context()
 {
 	glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
 	glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
 	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 	glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);  // required on macOS
-	glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+	glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);  // shown once setup is done
 
 	window = glfwCreateWindow(800, 600, "Ray Tracing Harmonic Functions", nullptr, nullptr);
 	if (!window)
@@ -107,13 +115,16 @@ static void create_window_and_context()
 		exit(1);
 	}
 
-	glfwSwapInterval(1);
+	glfwSwapInterval(1);  // vsync
 
 	printf("OpenGL Renderer: %s\n", glGetString(GL_RENDERER));
 	printf("OpenGL Version: %s\n", glGetString(GL_VERSION));
 	printf("GLSL Version: %s\n", glGetString(GL_SHADING_LANGUAGE_VERSION));
 }
 
+// Compiles and links the ray tracing shader. The shader files are embedded in
+// the executable at build time (see RESOURCES in CMakeLists.txt), so compile
+// errors print in the terminal when the program starts.
 static void load_shaders()
 {
 	raytrace_shader = new ShaderProgram();
@@ -122,11 +133,14 @@ static void load_shaders()
 	raytrace_shader->link();
 }
 
+// Marks the window to be redrawn on the next pass of the main loop
 static void repaint()
 {
 	needs_repaint = true;
 }
 
+// Draws one frame: sends the camera and settings to the shader, then draws a
+// quad covering the whole window so the fragment shader runs once per pixel.
 static void display()
 {
 	needs_repaint = false;
@@ -136,11 +150,18 @@ static void display()
 	glClear(GL_COLOR_BUFFER_BIT);
 
 	raytrace_shader->use();
-	
+
+	// Uniforms must be set after use(). The names must match the uniforms in raytrace.frag.
+
+	// Inverse view-projection matrix: lets the shader turn each pixel's screen
+	// position back into a 3D ray (screen -> world).
 	glm::mat4 invView = glm::inverse(camera.projection() * camera.view());
 	glUniformMatrix4fv(glGetUniformLocation(raytrace_shader->id(), "uInvViewProj"), 1, GL_FALSE, glm::value_ptr(invView));
+
+	// Fixed-step marching step size
 	glUniform1f(glGetUniformLocation(raytrace_shader->id(), "uEta"), eta);
 
+	// Full-screen quad: 4 vertices as a triangle strip (2 triangles)
 	glBindVertexArray(quad_vao);
 	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 	raytrace_shader->done();
@@ -148,14 +169,17 @@ static void display()
 	glfwSwapBuffers(window);
 }
 
+// Window resized: update the camera's aspect ratio and redraw
 static void on_resize(GLFWwindow *window, int width, int height)
 {
 	camera.set_size(width, height);
 	repaint();
 }
 
+// Keyboard controls (see README for the full list)
 static void on_key(GLFWwindow *window, int key, int scancode, int action, int mods)
 {
+	// React once per key press, not while the key is held
 	if (action != GLFW_PRESS)
 		return;
 
@@ -163,25 +187,27 @@ static void on_key(GLFWwindow *window, int key, int scancode, int action, int mo
 	{
 	default:
 		break;
-	case GLFW_KEY_ESCAPE:
+	case GLFW_KEY_ESCAPE:  // quit
 		glfwSetWindowShouldClose(window, GLFW_TRUE);
 		break;
-	case GLFW_KEY_R:
+	case GLFW_KEY_R:  // reset the camera
 		camera.reset();
 		repaint();
 		break;
-	case GLFW_KEY_P:
+	case GLFW_KEY_P:  // switch between perspective and orthographic
 		camera.set_type(camera.type() == Camera::ORTHOGRAPHIC ? Camera::PERSPECTIVE : Camera::ORTHOGRAPHIC);
 		repaint();
 		break;
-	case GLFW_KEY_UP:
+	case GLFW_KEY_UP:  // double eta (faster, but rays can skip thin surfaces)
 		if(eta < 0.5f)
 		{
 			eta = eta * 2.0f;
 			repaint();
 		}
 		break;
-	case GLFW_KEY_DOWN:
+	case GLFW_KEY_DOWN:  // halve eta (slower, more accurate)
+		// Lower limit: rays only travel iter * eta (see raytrace.frag),
+		// so a very small eta would stop rays before they reach the scene.
 		if(eta > 0.002f)
 		{
 			eta = eta / 2.0f;
@@ -191,6 +217,7 @@ static void on_key(GLFWwindow *window, int key, int scancode, int action, int mo
 	}
 }
 
+// Ctrl + left-click starts panning; releasing the button stops it
 static void on_mouse_button(GLFWwindow *window, int button, int action, int mods)
 {
 	if (button != GLFW_MOUSE_BUTTON_1)
@@ -210,6 +237,7 @@ static void on_mouse_button(GLFWwindow *window, int button, int action, int mods
 	}
 }
 
+// Mouse moved: pan if Ctrl-dragging, otherwise rotate (trackball) while the left button is down
 static void on_mouse_motion(GLFWwindow *window, double xpos, double ypos)
 {
 	const glm::vec2 new_pos(static_cast<float>(xpos), static_cast<float>(ypos));
@@ -218,9 +246,12 @@ static void on_mouse_motion(GLFWwindow *window, double xpos, double ypos)
 
 	if (pan_info.enabled)
 	{
+		// Window size, not framebuffer size, because mouse positions are in window coordinates
 		int width, height;
 		glfwGetWindowSize(window, &width, &height);
 
+		// Move the orbit target in the camera's right/up plane, scaled so the
+		// scene follows the mouse at the current zoom level
 		glm::vec2 delta = mouse_pos - pan_info.mouse_down_pos;
 		glm::vec2 local = delta / glm::vec2(-width, height);
 		if (camera.type() == Camera::ORTHOGRAPHIC)
@@ -237,11 +268,13 @@ static void on_mouse_motion(GLFWwindow *window, double xpos, double ypos)
 	}
 }
 
+// Scroll: zoom by moving the camera closer to / farther from the target
 static void on_scroll(GLFWwindow *window, double xoffset, double yoffset)
 {
 	if (!std::isnormal(yoffset))
 		return;
 
+	// Scroll up zooms in, scroll down zooms out, by 12.5% per notch
 	float factor;
 	if (yoffset > 0.0)
 		factor = 1.0f / 1.125f;
