@@ -12,17 +12,16 @@
 #include <cstdlib>
 
 static GLFWwindow *window;
-static Camera camera;  // orbit camera around the origin
+static Camera camera; // orbit camera around the origin
 
-static ShaderProgram *raytrace_shader = nullptr;  // quad.vert + raytrace.frag
-static GLuint quad_vao = 0;  // empty VAO used to draw the full-screen quad
+static ShaderProgram *raytrace_shader = nullptr; // quad.vert + raytrace.frag
+static GLuint quad_vao = 0;                      // empty VAO used to draw the full-screen quad
 
-static glm::vec2 mouse_pos;  // last mouse position, in window pixels
-static bool needs_repaint = true;  // redraw only when something changes
+static glm::vec2 mouse_pos;       // last mouse position, in window pixels
+static bool needs_repaint = true; // redraw only when something changes
 
-// Step size for fixed-step ray marching. Changed with the Up/Down arrow keys
-// and sent to the shader as the uniform uEta.
-static float eta = 0.01f;
+static float eta = 0.01f; // fixed-step marching step size (Up/Down arrows), sent as uEta
+static int method = 0;    // 0 = Harnack tracing, 1 = fixed-step marching (M key), sent as uMethod
 
 // State for Ctrl + left-drag panning: where the camera was when the drag started
 struct PanInfo
@@ -96,8 +95,8 @@ static void create_window_and_context()
 	glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
 	glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
 	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-	glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);  // required on macOS
-	glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);  // shown once setup is done
+	glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE); // required on macOS
+	glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);            // shown once setup is done
 
 	window = glfwCreateWindow(800, 600, "Ray Tracing Harmonic Functions", nullptr, nullptr);
 	if (!window)
@@ -115,7 +114,7 @@ static void create_window_and_context()
 		exit(1);
 	}
 
-	glfwSwapInterval(1);  // vsync
+	glfwSwapInterval(1); // vsync
 
 	printf("OpenGL Renderer: %s\n", glGetString(GL_RENDERER));
 	printf("OpenGL Version: %s\n", glGetString(GL_VERSION));
@@ -155,11 +154,11 @@ static void display()
 
 	// Inverse view-projection matrix: lets the shader turn each pixel's screen
 	// position back into a 3D ray (screen -> world).
-	glm::mat4 invView = glm::inverse(camera.projection() * camera.view());
-	glUniformMatrix4fv(glGetUniformLocation(raytrace_shader->id(), "uInvViewProj"), 1, GL_FALSE, glm::value_ptr(invView));
+	glm::mat4 inv_view_proj = glm::inverse(camera.projection() * camera.view());
+	glUniformMatrix4fv(glGetUniformLocation(raytrace_shader->id(), "uInvViewProj"), 1, GL_FALSE, glm::value_ptr(inv_view_proj));
 
-	// Fixed-step marching step size
-	glUniform1f(glGetUniformLocation(raytrace_shader->id(), "uEta"), eta);
+	glUniform1f(glGetUniformLocation(raytrace_shader->id(), "uEta"), eta);       // fixed-step size
+	glUniform1i(glGetUniformLocation(raytrace_shader->id(), "uMethod"), method); // which tracer to use
 
 	// Full-screen quad: 4 vertices as a triangle strip (2 triangles)
 	glBindVertexArray(quad_vao);
@@ -187,28 +186,37 @@ static void on_key(GLFWwindow *window, int key, int scancode, int action, int mo
 	{
 	default:
 		break;
-	case GLFW_KEY_ESCAPE:  // quit
+	case GLFW_KEY_ESCAPE: // quit
 		glfwSetWindowShouldClose(window, GLFW_TRUE);
 		break;
-	case GLFW_KEY_R:  // reset the camera
+	case GLFW_KEY_R: // reset the camera
 		camera.reset();
 		repaint();
 		break;
-	case GLFW_KEY_P:  // switch between perspective and orthographic
+	case GLFW_KEY_P: // switch between perspective and orthographic
 		camera.set_type(camera.type() == Camera::ORTHOGRAPHIC ? Camera::PERSPECTIVE : Camera::ORTHOGRAPHIC);
 		repaint();
 		break;
-	case GLFW_KEY_UP:  // double eta (faster, but rays can skip thin surfaces)
-		if(eta < 0.5f)
+	case GLFW_KEY_M: // switch between Harnack tracing and fixed-step marching
+		if (method == 0)
+		{
+			method = 1;
+		}
+		else
+		{
+			method = 0;
+		}
+		repaint();
+		break;
+	case GLFW_KEY_UP: // double eta (faster, but rays can skip thin surfaces)
+		if (eta < 0.5f)
 		{
 			eta = eta * 2.0f;
 			repaint();
 		}
 		break;
-	case GLFW_KEY_DOWN:  // halve eta (slower, more accurate)
-		// Lower limit: rays only travel iter * eta (see raytrace.frag),
-		// so a very small eta would stop rays before they reach the scene.
-		if(eta > 0.002f)
+	case GLFW_KEY_DOWN: // halve eta (slower, more accurate)
+		if (eta > 0.002f)
 		{
 			eta = eta / 2.0f;
 			repaint();
