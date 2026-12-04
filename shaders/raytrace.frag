@@ -7,6 +7,8 @@
     3. Trace the ray to the surface f = F_STAR with the selected method:
     Harnack tracing (paper Algorithm 1) or fixed-step marching (baseline).
     4. Shade the hit using the normal (gradient of f) and a fixed light.
+
+    The scene f is one of three spherical harmonics, chosen with the 1, 2, 3 keys.
 */
 in vec2 uv;
 out vec4 fragColor;
@@ -14,22 +16,38 @@ out vec4 fragColor;
 uniform mat4 uInvViewProj; // inverse of projection * view, from main.cpp
 uniform float uEta;        // fixed step size, changed with Up/Down arrows
 uniform int uMethod;       // 0 = Harnack tracing, 1 = fixed-step marching (M key)
+uniform int uScene;        // spherical harmonic to render: 1, 2 or 3 (number keys)
 
 const int MAX_ITERS = 1000; // max steps per ray
 const float H = 0.001;      // small offset for finite-difference gradients
 
 const float F_STAR = 0.0;    // target level: render the surface f = F_STAR
 const float EPSILON = 0.001; // Harnack stopping tolerance (about the distance to the surface)
-const float C = -0.7518;     // lower bound on f in the ball of radius 1.25: -(2 * 1.25^3) / (3 * sqrt(3))
 
 /*
-    Spherical harmonic from the paper (Eq. 8).
-    f = y * (x - z) * (x + z), so the level f = 0 is three planes through the
-    origin: y = 0, x = z and x = -z. f changes sign across each plane.
+    Spherical harmonics from the paper and its supplement (Section 1), without
+    their normalization constants (scaling f does not change where f = 0).
+    All three are harmonic: their second derivatives sum to zero.
+    1: y(x^2 - z^2) (Eq. 8). Level 0 is three planes through the origin:
+       y = 0, x = z and x = -z.
+    2: Y_3^0 = z(2z^2 - 3x^2 - 3y^2). Level 0 is the plane z = 0 and a cone.
+    3: Y_4^0 = 35z^4 - 30z^2 r^2 + 3r^4. Level 0 is two nested cones.
 */
 float f(vec3 x)
 {
-    return x.x * x.x * x.y - x.y * x.z * x.z;
+    if(uScene == 1)
+    {
+        return x.x * x.x * x.y - x.y * x.z * x.z;
+    }
+    else if(uScene == 2)
+    {
+        return x.z * (2.0 * x.z * x.z - 3.0 * x.x * x.x - 3.0 * x.y * x.y);
+    }
+    else
+    {
+        float r2 = dot(x, x); // r^2 = x^2 + y^2 + z^2
+        return 35.0 * x.z * x.z * x.z * x.z - 30.0 * x.z * x.z * r2 + 3.0 * r2 * r2;
+    }
 }
 
 // Gradient of f by central differences: how fast f changes along x, y and z.
@@ -43,12 +61,33 @@ vec3 gradF(vec3 x)
 }
 
 /*
-    Harnack bound radius: C is valid inside the ball of radius 1.25, so a ball
+    Harnack bound radius: c() is valid inside the ball of radius 1.25, so a ball
     of radius R(x) around x stays inside it.
 */
 float R(vec3 x)
 {
     return 1.25 - length(x);
+}
+
+/*
+    Harnack lower bound: the minimum of f over the ball of radius 1.25.
+    Each f is homogeneous, so this is its minimum over the unit ball (from the
+    paper's supplement) times 1.25^degree.
+*/
+float c()
+{
+    if(uScene == 1)
+    {
+        return -0.7518; // -(2 / (3 * sqrt(3))) * 1.25^3
+    }
+    else if(uScene == 2)
+    {
+        return -3.9063; // -2 * 1.25^3
+    }
+    else
+    {
+        return -8.3705; // -(24 / 7) * 1.25^4
+    }
 }
 
 /*
@@ -77,7 +116,7 @@ float harnackTrace(vec3 origin, vec3 dir, float tMin, float tMax)
         }
 
         // Safe step size from Harnack's inequality
-        float a = (fx - C) / (F_STAR - C);
+        float a = (fx - c()) / (F_STAR - c());
         float rho = 0.5 * R(x) * abs(a + 2.0 - sqrt(a * a + 8.0 * a));
 
         t = t + rho;
@@ -156,7 +195,7 @@ void main()
         Clip the ray to the unit ball.
         A point origin + t * dir is on the unit sphere when its length is 1:
         t^2 + 2 * b * t + cc = 0, with b = dot(origin, dir) and
-        cc = dot(origin, origin) - 1 (named cc because C is the Harnack bound).
+        cc = dot(origin, origin) - 1 (named cc because c() is the Harnack bound).
     */
     float b = dot(origin, dir);
     float cc = dot(origin, origin) - 1.0;

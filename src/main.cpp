@@ -22,6 +22,7 @@ static bool needs_repaint = true; // redraw only when something changes
 
 static float eta = 0.01f; // fixed-step marching step size (Up/Down arrows), sent as uEta
 static int method = 0;    // 0 = Harnack tracing, 1 = fixed-step marching (M key), sent as uMethod
+static int scene = 1;     // spherical harmonic: 1, 2 or 3 (number keys), sent as uScene
 
 // State for Ctrl + left-drag panning: where the camera was when the drag started
 struct PanInfo
@@ -159,6 +160,7 @@ static void display()
 
 	glUniform1f(glGetUniformLocation(raytrace_shader->id(), "uEta"), eta);       // fixed-step size
 	glUniform1i(glGetUniformLocation(raytrace_shader->id(), "uMethod"), method); // which tracer to use
+	glUniform1i(glGetUniformLocation(raytrace_shader->id(), "uScene"), scene);   // which function to render
 
 	// Full-screen quad: 4 vertices as a triangle strip (2 triangles)
 	glBindVertexArray(quad_vao);
@@ -221,6 +223,18 @@ static void on_key(GLFWwindow *window, int key, int scancode, int action, int mo
 			eta = eta / 2.0f;
 			repaint();
 		}
+		break;
+	case GLFW_KEY_1: // scene 1: y(x^2 - z^2), three planes
+		scene = 1;
+		repaint();
+		break;
+	case GLFW_KEY_2: // scene 2: Y_3^0, a plane and a cone
+		scene = 2;
+		repaint();
+		break;
+	case GLFW_KEY_3: // scene 3: Y_4^0, two nested cones
+		scene = 3;
+		repaint();
 		break;
 	}
 }
