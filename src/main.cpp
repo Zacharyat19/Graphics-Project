@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <vector>
 
 static GLFWwindow *window;
 static Camera camera; // orbit camera around the origin
@@ -22,7 +23,20 @@ static bool needs_repaint = true; // redraw only when something changes
 
 static float eta = 0.01f; // fixed-step marching step size (Up/Down arrows), sent as uEta
 static int method = 0;    // 0 = Harnack tracing, 1 = fixed-step marching (M key), sent as uMethod
-static int scene = 1;     // spherical harmonic: 1, 2 or 3 (number keys), sent as uScene
+static int scene = 1;     // 1-3 spherical harmonics, 4-6 polygons (number keys), sent as uScene
+
+// Closed loops for the nonplanar polygon scenes 4-6. The shader renders the
+// smooth surface spanning the current loop.
+static std::vector<std::vector<glm::vec3>> polygons =
+{
+	// Scene 4: nonplanar octagon (authors' example), corners alternate between y = 0 and y = 1
+	{{ 1, 0, 0}, { 0.707107f, 1, 0.707107f}, {0, 0, 1}, {-0.707107f, 1, 0.707107f},
+	 {-1, 0, 0}, {-0.707107f, 1,-0.707107f}, {0, 0,-1}, { 0.707107f, 1,-0.707107f}},
+	// Scene 5: flat quad in the plane y = 0 (sanity check: the surface must be flat)
+	{{1, 0, 1}, {0, 0, -1}, {-1, 0, 1}, {0, 0, -0.5f}},
+	// Scene 6: bent quad (the flat quad with its corners lifted slightly)
+	{{1, 0.1f, 1}, {0, 0.2f, -1}, {-1, 0.1f, 1}, {0, 0, -0.5f}},
+};
 
 // State for Ctrl + left-drag panning: where the camera was when the drag started
 struct PanInfo
@@ -162,6 +176,45 @@ static void display()
 	glUniform1i(glGetUniformLocation(raytrace_shader->id(), "uMethod"), method); // which tracer to use
 	glUniform1i(glGetUniformLocation(raytrace_shader->id(), "uScene"), scene);   // which function to render
 
+	// Bounding sphere for ray clipping: the unit ball for the spherical harmonics
+	// (scenes 1-3), or a sphere around the current polygon's corners (scenes 4-6).
+	glm::vec3 bound(0.0f);
+	float radius = 1.0f;
+	if (scene >= 4)
+	{
+		const std::vector<glm::vec3> &poly = polygons[scene - 4];
+
+		// Center: the average of the corners
+		bound = glm::vec3(0.0f);
+		for (const auto &p : poly)
+		{
+			bound += p;
+		}
+
+		bound /= (float)poly.size();
+
+		// Radius: the farthest corner from the center, plus padding. The spanning
+		// surface stays inside the corners' convex hull, so it fits in this sphere.
+		radius = 0.0f;
+		for (const auto &p : poly)
+		{
+			float d = glm::length(p - bound);
+			if(d > radius)
+			{
+				radius = d;
+			}
+		}
+
+		radius += 0.05f;
+
+		// The polygon's corners, sent as an array of vec3 (up to 16, see uPoly in raytrace.frag)
+		glUniform3fv(glGetUniformLocation(raytrace_shader->id(), "uPoly"), (GLsizei)poly.size(), glm::value_ptr(poly[0]));
+		glUniform1i(glGetUniformLocation(raytrace_shader->id(), "uPolyCount"), (int)poly.size());
+	}
+
+	glUniform3fv(glGetUniformLocation(raytrace_shader->id(), "uBound"), 1, glm::value_ptr(bound)); // bounding sphere center
+	glUniform1f(glGetUniformLocation(raytrace_shader->id(), "uRadius"), radius);                   // bounding sphere radius
+
 	// Full-screen quad: 4 vertices as a triangle strip (2 triangles)
 	glBindVertexArray(quad_vao);
 	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
@@ -234,6 +287,18 @@ static void on_key(GLFWwindow *window, int key, int scancode, int action, int mo
 		break;
 	case GLFW_KEY_3: // scene 3: Y_4^0, two nested cones
 		scene = 3;
+		repaint();
+		break;
+	case GLFW_KEY_4: // scene 4: nonplanar octagon
+		scene = 4;
+		repaint();
+		break;
+	case GLFW_KEY_5: // scene 5: flat quad
+		scene = 5;
+		repaint();
+		break;
+	case GLFW_KEY_6: // scene 6: bent quad
+		scene = 6;
 		repaint();
 		break;
 	}
