@@ -17,12 +17,13 @@ out vec4 fragColor;
 
 uniform mat4 uInvViewProj; // inverse of projection * view, from main.cpp
 uniform float uEta;        // fixed step size, changed with Up/Down arrows
-uniform int uMethod;       // 0 = Harnack tracing, 1 = fixed-step marching (M key)
+uniform int uMethod;       // 0 = Harnack tracing, 1 = original fixed-step marching (M key), 2 = wraparound-aware fixed-step marching
 uniform int uScene;        // scene to render: 1-3 spherical harmonics, 4-6 polygons (number keys)
 uniform vec3 uPoly[16];    // corners of the current polygon (scenes 4-6), up to 16
 uniform int uPolyCount;    // how many corners of uPoly are used
 uniform vec3 uBound;       // center of the bounding sphere rays are clipped to
 uniform float uRadius;     // radius of the bounding sphere
+uniform int uShowNormals;
 
 const int MAX_ITERS = 1000; // max steps per ray
 const float H = 0.001;      // small offset for finite-difference gradients
@@ -82,12 +83,22 @@ float segmentDistance(vec3 x, vec3 p, vec3 q)
 vec3 solidAngleGrad(vec3 x)
 {
     vec3 grad = vec3(0.0);
+    const float minLength = 1e-7;
     for(int i = 0; i < uPolyCount; ++i)
     {
         vec3 g0 = uPoly[i] - x;                    // g_i
         vec3 g1 = uPoly[(i + 1) % uPolyCount] - x; // g_i+1, wrapping to the first corner
-        vec3 n = cross(g0, g1);
-        grad += dot(g0 - g1, g0 / length(g0) - g1 / length(g1)) * n / dot(n, n);
+        float l0 = length(g0);
+        float l1 = length(g1);
+        if(l0 < minLength || l1 < minLength) // avoid division by zero
+            continue;
+        vec3 a = g0 / l0;
+        vec3 b = g1 / l1;
+        vec3 n = cross(a, b);
+        float denom = 1.0 + dot(a, b);
+        if(denom < minLength) // avoid singularities
+            continue;
+        grad += (1.0 / l0 + 1.0 / l1) * n / denom;
     }
 
     return grad;
@@ -295,6 +306,28 @@ float band(float fx)
 }
 
 /*
+    Calculate the signed angular difference between current solid angle and the target
+    level PHI. Wrap the difference into the range [-2*pi, 2*pi] to handle angular discontinuties.
+*/
+float wrappedResidual(float fx)
+{
+    return mod(fx - PHI + 0.5 * PERIOD, PERIOD) - 0.5 * PERIOD;
+}
+
+/*
+    Verify candidate intersection is close to the target solid angle level set.
+*/
+bool isValidPolygonHit(vec3 p)
+{
+    float residual = abs(wrappedResidual(f(p)));
+    float gradientLength = length(gradF(p));
+    if(isnan(gradientLength) || isinf(gradientLength) || gradientLength < 1e-6) // reject invalid/nearly zero gradients
+        return false;
+    float estimatedDistance = residual / gradientLength;
+    return residual < 0.05 && estimatedDistance < EPSILON;
+}
+
+/*
     Fixed-step ray marching (baseline). Steps uEta at a time until the ray crosses
     a target level (band() changes), then refines the hit with bisection. Can skip
     thin features when uEta is large. Returns the hit distance t, or -1.0 if the ray misses.
@@ -345,6 +378,55 @@ float marchFixed(vec3 origin, vec3 dir, float tMin, float tMax)
     return -1.0;
 }
 
+/*
+    Fixed step ray marching with angular wraparound handling. This reduces false intersections
+    caused by the 4*pi discontinuty of solid angle functions.
+*/
+float marchFixedWrapped(vec3 origin, vec3 dir, float tMin, float tMax)
+{
+    if(tMax <= tMin)
+        return -1.0;
+    float t = tMin;
+    float prev = wrappedResidual(f(origin + t * dir));
+    for(int i = 0; i < MAX_ITERS; ++i) // advance along the ray using fixed step size
+    {
+        float tBefore = t;
+        t = min(t + uEta, tMax);
+        if(t <= tBefore)
+            break;
+        vec3 p = origin + t * dir;
+        float cur = wrappedResidual(f(p));
+        if(abs(cur) < 1e-6 && isValidPolygonHit(p))
+            return t;
+        bool signChanged = (prev < 0.0 && cur > 0.0) || (prev > 0.0 && cur < 0.0);
+        bool continuousCrossing = abs(cur - prev) < 0.5 * PERIOD;
+        if(signChanged && continuousCrossing)
+        {
+            float lo = tBefore;
+            float hi = t;
+            float left = prev;
+            for(int j = 0; j < 16; ++j) // refine the intersection
+            {
+                float mid = 0.5 * (lo + hi);
+                float value = wrappedResidual(f(origin + mid * dir));
+                if((value < 0.0) == (left < 0.0))
+                {
+                    lo = mid;
+                    left = value;
+                }
+                else
+                    hi = mid;
+            }
+            float hit = 0.5 * (lo + hi);
+            vec3 hitPoint = origin + hit * dir;
+            if(isValidPolygonHit(hitPoint)) // return hit only it passes validation
+                return hit;
+        }
+        prev = cur;
+    }
+    return -1.0;
+}
+
 void main()
 {
     /*
@@ -387,17 +469,23 @@ void main()
 
     // Trace the ray with the selected method
     float t;
-    if(uMethod == 0 && uScene >= 4)
+    if(uMethod == 0)
     {
-        t = harnackTraceAngle(origin, dir, tMin, tMax); // polygons: Algorithm 2
+        if(uScene >= 4)
+            t = harnackTraceAngle(origin, dir, tMin, tMax); // polygons: Algorithm 2
+        else
+            t = harnackTrace(origin, dir, tMin, tMax); // spherical harmonics: Algorithm 1
     }
-    else if(uMethod == 0)
+    else if(uMethod == 1)
     {
-        t = harnackTrace(origin, dir, tMin, tMax); // spherical harmonics: Algorithm 1
+        t = marchFixed(origin, dir, tMin, tMax); // original fixed-step ray marching
     }
     else
     {
-        t = marchFixed(origin, dir, tMin, tMax);
+        if(uScene >= 4)
+            t = marchFixedWrapped(origin, dir, tMin, tMax); // polygon solid angle: angular wraparound intersection
+        else
+            t = marchFixed(origin, dir, tMin, tMax); // original fixed-step for scenes 1-3
     }
 
     // ray crossed the bounding sphere without hitting the surface: background
@@ -410,6 +498,14 @@ void main()
     // ambient + diffuse
     vec3 p = origin + t * dir;    // hit point
     vec3 n = normalize(gradF(p)); // surface normal
+
+    // visualize original surface normal in RGB
+    if(uShowNormals == 1)
+    {
+        vec3 normalColor = n * 0.5 + 0.5;
+        fragColor = vec4(normalColor, 1.0);
+        return;
+    }
 
     // two-sided lighting: flip the normal to face the camera
     if(dot(n, dir) > 0.0)
