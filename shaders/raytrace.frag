@@ -18,8 +18,8 @@ out vec4 fragColor;
 uniform mat4 uInvViewProj; // inverse of projection * view, from main.cpp
 uniform float uEta;        // fixed step size, changed with Up/Down arrows
 uniform int uMethod;       // 0 = Harnack tracing, 1 = original fixed-step marching (M key), 2 = wraparound-aware fixed-step marching
-uniform int uScene;        // scene to render: 1-3 spherical harmonics, 4-6 polygons (number keys)
-uniform vec3 uPoly[16];    // corners of the current polygon (scenes 4-6), up to 16
+uniform int uScene;        // scene to render: 1-3 spherical harmonics, 4-8 polygons (number keys)
+uniform vec3 uPoly[16];    // corners of the current polygon (scenes 4-8), up to 16
 uniform int uPolyCount;    // how many corners of uPoly are used
 uniform vec3 uBound;       // center of the bounding sphere rays are clipped to
 uniform float uRadius;     // radius of the bounding sphere
