@@ -22,8 +22,9 @@ static glm::vec2 mouse_pos;       // last mouse position, in window pixels
 static bool needs_repaint = true; // redraw only when something changes
 
 static float eta = 0.01f; // fixed-step marching step size (Up/Down arrows), sent as uEta
-static int method = 0;    // 0 = Harnack tracing, 1 = fixed-step marching (M key), sent as uMethod
+static int method = 0;    // 0 = Harnack tracing, 1 = original fixed-step marching (M key), sent as uMethod, 2 = wraparound-aware fixed-step marching
 static int scene = 1;     // 1-3 spherical harmonics, 4-6 polygons (number keys), sent as uScene
+static bool show_normals = false; // grayscale lighting when program started
 
 // Closed loops for the nonplanar polygon scenes 4-6. The shader renders the
 // smooth surface spanning the current loop.
@@ -175,6 +176,7 @@ static void display()
 	glUniform1f(glGetUniformLocation(raytrace_shader->id(), "uEta"), eta);       // fixed-step size
 	glUniform1i(glGetUniformLocation(raytrace_shader->id(), "uMethod"), method); // which tracer to use
 	glUniform1i(glGetUniformLocation(raytrace_shader->id(), "uScene"), scene);   // which function to render
+	glUniform1i(glGetUniformLocation(raytrace_shader->id(), "uShowNormals"), show_normals ? 1:0); // uniform to shader
 
 	// Bounding sphere for ray clipping: the unit ball for the spherical harmonics
 	// (scenes 1-3), or a sphere around the current polygon's corners (scenes 4-6).
@@ -253,14 +255,24 @@ static void on_key(GLFWwindow *window, int key, int scancode, int action, int mo
 		repaint();
 		break;
 	case GLFW_KEY_M: // switch between Harnack tracing and fixed-step marching
+		method = (method + 1) % 3;
 		if (method == 0)
 		{
-			method = 1;
+			printf("Harnack Tracing\n");
+		}
+		else if(method == 1)
+		{
+			printf("Original Fixed-step Marching\n");
 		}
 		else
 		{
-			method = 0;
+			printf("Wrapped Fixed-step Marching\n");
 		}
+		repaint();
+		break;
+	case GLFW_KEY_N: // switch normal vector display mode
+		show_normals = !show_normals;
+		printf("Normal visualization: %s\n", show_normals ? "ON" : "OFF");
 		repaint();
 		break;
 	case GLFW_KEY_UP: // double eta (faster, but rays can skip thin surfaces)
