@@ -9,10 +9,11 @@ We are implementing **Harnack tracing** from *Ray Tracing Harmonic Functions* (G
 - Two kinds of scenes:
   1. **Spherical harmonics:** level sets of harmonic polynomials from the paper, inside the unit ball.
   2. **Nonplanar polygons:** the smooth surface spanning a closed 3D loop, rendered as the 2π level set of the loop's solid angle.
-- Two tracers:
+- Three tracers:
   - **Harnack tracing:** the paper's Algorithm 1, plus Algorithm 2 for angle-valued functions like the solid angle.
-  - **Fixed-step ray marching:** the baseline.
-- A comparison of the two on frame time, average steps per pixel and missing surface (holes), checked against the authors' released shaders.
+  - **Original Fixed-step ray marching:** the baseline.
+  - **Wrapped Fixed-step ray marching:** handles 4π angular wraparound.
+- A comparison of frame time, average steps per pixel and missing surface (holes), checked against the authors' released shaders.
 
 ## Features
 
@@ -27,17 +28,22 @@ Working now:
   | 2 | `z(2z² − 3x² − 3y²)` (`Y₃⁰`) | a plane and a cone |
   | 3 | `35z⁴ − 30z²r² + 3r⁴` (`Y₄⁰`) | two nested cones |
 
-- **Three nonplanar polygon scenes**, chosen with the **4, 5, 6** keys. Each renders the smooth surface spanning a closed loop: the 2π level set of the loop's solid angle.
+- **Five nonplanar polygon scenes**, chosen with the **4, 5, 6, 7, 8** keys. Each renders the smooth surface spanning a closed loop: the 2π level set of the loop's solid angle.
 
   | Key | Polygon | Surface |
   | --- | --- | --- |
   | 4 | nonplanar octagon (the authors' example), corners alternating between `y = 0` and `y = 1` | a curved, crown-shaped sheet |
   | 5 | flat quad (an arrowhead in the plane `y = 0`) | flat: a check that the method is correct |
   | 6 | bent quad (the same arrowhead with its corners lifted slightly) | a gently curved sheet |
+  | 7 | saddle quad | a curved quadrilatral with alternating corner heights |
+  | 8 | star | a ten vertex surface with multiple curved regions |
 
 - **Harnack tracing:** the paper's Algorithm 1 for the spherical harmonics, and Algorithm 2 for the polygons' angle-valued solid angle. Both step by the largest distance guaranteed not to cross the surface.
 - **Fixed-step ray marching** (baseline): steps by `eta` until the ray crosses a target level, then refines the hit with bisection.
-- **M key** to switch between the two tracers.
+- **Wrapped fixed-step ray marching:** handles the 4π wrapping of solid angles and validates the hit to reduce false surfaces.
+- **M key** to switch Harnack tracing, original fixed-step marching, and wrapped fixed-step marching.
+- **N key** to switch between regular shading and RGB noramal visualization.
+- Numerical safeguards for the Biot–Savart gradient near polygon vertices and edges.
 - Step size (`eta`) adjustable with the arrow keys, to show the trade-off between speed and holes.
 - Lambert + ambient shading with normals from the function's gradient, lit from both sides.
 - Orbit camera: drag to rotate, Ctrl-drag to pan, scroll to zoom.
@@ -60,7 +66,8 @@ The C++ program draws a single quad that covers the window, so the fragment shad
      - **Spherical harmonics (Algorithm 1):** the target is `f = F_STAR`, with `R(x) = 1.25 − |x|`. Each scene has its own bound `c()`: its minimum over the unit ball (from the paper's supplement) times `1.25^degree`.
      - **Polygons (Algorithm 2):** `f` is the solid angle of the loop, computed by splitting the polygon into a fan of triangles around its average corner and adding up their solid angles (paper Eq. 10). The solid angle wraps around every 4π, so the surface is every level `2π + 4πk`. Each step stays safe from both the nearest level below `f` and the nearest level above it. `R(x)` is the distance to the loop, and `c() = −4π`.
    - **Fixed-step marching:** steps by `eta` until the ray crosses a target level between two samples (a sign change of `f − F_STAR`, or for the polygons, a change in which band between levels `f` is in), then bisection narrows down the exact hit.
-4. **Shades the hit.** The gradient of `f` at the hit point gives the surface normal: central differences for the spherical harmonics, and the exact Biot–Savart formula for the polygons (paper Eq. 11), because finite differences break at the solid angle's 4π jumps. The normal is flipped to face the camera, so surfaces are lit from both sides. Brightness is `0.3` ambient plus `0.7` times how directly the normal faces a fixed light (`max(dot(n, l), 0)`).
+   - **Wrapped fixed-step marching:** for polygons, wraps the difference between `f` and the target level into `[-2π, 2π)`. It checks for sign changes while rejecting large angular jumps, then refines the hit with bisection and validates it using the angular residual and gradient.
+4. **Shades the hit.** The gradient of `f` at the hit point gives the surface normal: central differences for the spherical harmonics, and the exact Biot–Savart formula for the polygons (paper Eq. 11), because finite differences break at the solid angle's 4π jumps. The normal is flipped to face the camera, so surfaces are lit from both sides. Brightness is `0.3` ambient plus `0.7` times how directly the normal faces a fixed light (`max(dot(n, l), 0)`). The Biot–Savart formula is rewritten in an equivalent form with checks to avoid division by zero near polygon vertices and edges. Pressing N displays the original surface normal as an RGB color (`0.5 * n + 0.5`) before it is flipped to face the camera.
 
 Pixels whose ray never reaches the surface are drawn black. No mesh is stored anywhere: changing `f` changes the shape. Harnack tracing requires `f` to be harmonic (its second derivatives sum to zero): the spherical harmonics are harmonic everywhere, and the solid angle is harmonic everywhere except on the loop itself.
 
@@ -68,7 +75,7 @@ Pixels whose ray never reaches the surface are drawn black. No mesh is stored an
 - **False surfaces:** the solid angle jumps by 4π across the fan of triangles used to compute it. That jump also looks like a level crossing, so fixed-step draws the fan as if it were a surface (visible on scenes 4 and 6).
 - **A missing flat quad:** on scene 5, the surface sits exactly on the jump, so the values on either side wrap to the same band and no crossing is detected. The flat quad does not appear in fixed-step mode.
 
-Harnack tracing's Algorithm 2 handles the wrapping correctly and has neither problem.
+Harnack tracing's Algorithm 2 handles the wrapping correctly and has neither problem. The wrapped fixed-step method also reduces false surfaces and recovers the missing flat quad in our tests, but it can still miss intersections when the step size is too large.
 
 ## Building
 
@@ -103,8 +110,9 @@ The program needs OpenGL 3.3 or newer. It opens a window showing scene 1, ray tr
 - **Ctrl + left-drag:** pan
 - **Scroll:** zoom
 - **1, 2, 3:** choose a spherical harmonic scene (see the tables above)
-- **4, 5, 6:** choose a polygon scene
+- **4, 5, 6, 7, 8:** choose a polygon scene
 - **M:** switch between Harnack tracing (the default) and fixed-step marching
+- **N:** toggle RGB surface normal visualization
 - **Up / Down arrows:** double / halve the fixed step size `eta` (starts at 0.01, range 0.00125 to 0.64). Only affects fixed-step marching.
 - **P:** switch between perspective and orthographic
 - **R:** reset the camera

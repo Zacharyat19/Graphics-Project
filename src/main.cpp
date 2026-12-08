@@ -23,10 +23,10 @@ static bool needs_repaint = true; // redraw only when something changes
 
 static float eta = 0.01f; // fixed-step marching step size (Up/Down arrows), sent as uEta
 static int method = 0;    // 0 = Harnack tracing, 1 = original fixed-step marching (M key), sent as uMethod, 2 = wraparound-aware fixed-step marching
-static int scene = 1;     // 1-3 spherical harmonics, 4-6 polygons (number keys), sent as uScene
+static int scene = 1;     // 1-3 spherical harmonics, 4-8 solid angle polygons (number keys), sent as uScene
 static bool show_normals = false; // grayscale lighting when program started
 
-// Closed loops for the nonplanar polygon scenes 4-6. The shader renders the
+// Closed loops for the nonplanar polygon scenes 4-8. The shader renders the
 // smooth surface spanning the current loop.
 static std::vector<std::vector<glm::vec3>> polygons =
 {
@@ -37,6 +37,11 @@ static std::vector<std::vector<glm::vec3>> polygons =
 	{{1, 0, 1}, {0, 0, -1}, {-1, 0, 1}, {0, 0, -0.5f}},
 	// Scene 6: bent quad (the flat quad with its corners lifted slightly)
 	{{1, 0.1f, 1}, {0, 0.2f, -1}, {-1, 0.1f, 1}, {0, 0, -0.5f}},
+	// Scene 7: saddle quad (same height opposite corners, adjacent corners alternate)
+	{{-1.0f, 0.6f, -1.0f}, {1.0f, -0.6f, -1.0f}, {1.0f, 0.6f, 1.0f}, {-1.0f, -0.6f, 1.0f}},
+	// Scene 8: star shaped (five outr, inner, multiple concave corners)
+	{{0.0000f, 0.5f, -1.2000f},{ 0.3233f, -0.3f, -0.4450f}, { 1.1413f,  0.5f, -0.3708f}, { 0.5231f, -0.3f,  0.1700f}, { 0.7053f,  0.5f,  0.9708f},
+	{ 0.0000f, -0.3f,  0.5500f}, {-0.7053f,  0.5f,  0.9708f}, {-0.5231f, -0.3f,  0.1700f}, {-1.1413f,  0.5f, -0.3708f}, {-0.3233f, -0.3f, -0.4450f}},
 };
 
 // State for Ctrl + left-drag panning: where the camera was when the drag started
@@ -179,7 +184,7 @@ static void display()
 	glUniform1i(glGetUniformLocation(raytrace_shader->id(), "uShowNormals"), show_normals ? 1:0); // uniform to shader
 
 	// Bounding sphere for ray clipping: the unit ball for the spherical harmonics
-	// (scenes 1-3), or a sphere around the current polygon's corners (scenes 4-6).
+	// (scenes 1-3), or a sphere around the current polygon's corners (scenes 4-8).
 	glm::vec3 bound(0.0f);
 	float radius = 1.0f;
 	if (scene >= 4)
@@ -311,6 +316,14 @@ static void on_key(GLFWwindow *window, int key, int scancode, int action, int mo
 		break;
 	case GLFW_KEY_6: // scene 6: bent quad
 		scene = 6;
+		repaint();
+		break;
+	case GLFW_KEY_7: // scene 7: saddle quad
+		scene = 7;
+		repaint();
+		break;
+	case GLFW_KEY_8: // scene 8: star
+		scene = 8;
 		repaint();
 		break;
 	}
