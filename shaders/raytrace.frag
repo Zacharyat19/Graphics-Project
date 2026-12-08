@@ -23,7 +23,7 @@ uniform vec3 uPoly[16];    // corners of the current polygon (scenes 4-8), up to
 uniform int uPolyCount;    // how many corners of uPoly are used
 uniform vec3 uBound;       // center of the bounding sphere rays are clipped to
 uniform float uRadius;     // radius of the bounding sphere
-uniform int uShowNormals;
+uniform int uDisplayMode;  // which view to draw: one of DISPLAY_* below (N key)
 
 const int MAX_ITERS = 1000; // max steps per ray
 const float H = 0.001;      // small offset for finite-difference gradients
@@ -35,6 +35,14 @@ const float PERIOD = 4.0 * PI; // solid angle repeats every 4pi (2pi * omega, wi
 const float PHI = 2.0 * PI;    // target level: the surface is where the solid angle is 2pi (mod 4pi)
 
 const int MAX_MARCH_STEPS = 8192; // Fixed-step cap: smallest eta (0.00125) across the widest bounding sphere (~3.2) needs ~2550
+
+// Views selected by uDisplayMode (values must match DisplayMode in main.cpp)
+const int DISPLAY_SHADED = 0;
+const int DISPLAY_NORMALS = 1;
+const int DISPLAY_HEATMAP = 2;
+const int DISPLAY_STEP_COUNT = 3;
+
+int stepCount = 0; // Iterations for this pixels ray
 
 /*
     Signed solid angle of the polygon uPoly seen from x (paper Eq. 10).
@@ -214,6 +222,7 @@ float harnackTrace(vec3 origin, vec3 dir, float tMin, float tMax)
 
     for(int i = 0; i < MAX_ITERS; ++i)
     {
+        stepCount++;
         if(t > tMax)
         {
             break; // left the bounding sphere without hitting the surface
@@ -250,6 +259,7 @@ float harnackTraceAngle(vec3 origin, vec3 dir, float tMin, float tMax)
 
     for(int i = 0; i < MAX_ITERS; ++i)
     {
+        stepCount++;
         if(t > tMax)
         {
             break; // left the sphere without hitting the surface
@@ -341,6 +351,7 @@ float marchFixed(vec3 origin, vec3 dir, float tMin, float tMax)
 
     for(int i = 0; i < MAX_MARCH_STEPS; ++i)
     {
+        stepCount++;
         t = t + uEta;
         if(t > tMax)
         {
@@ -392,6 +403,7 @@ float marchFixedWrapped(vec3 origin, vec3 dir, float tMin, float tMax)
     float prev = wrappedResidual(f(origin + t * dir));
     for(int i = 0; i < MAX_MARCH_STEPS; ++i) // advance along the ray using fixed step size
     {
+        stepCount++;
         float tBefore = t;
         t = min(t + uEta, tMax);
         if(t <= tBefore)
@@ -490,6 +502,13 @@ void main()
             t = marchFixed(origin, dir, tMin, tMax); // original fixed-step for scenes 1-3
     }
 
+    // Benchmark readback (steps, hit, traced)
+    if (uDisplayMode == DISPLAY_STEP_COUNT)
+    {
+        fragColor = vec4(float(stepCount), t >= 0.0 ? 1.0 : 0.0, 1.0, 1.0);
+        return;
+    }
+
     // ray crossed the bounding sphere without hitting the surface: background
     if(t < 0.0)
     {
@@ -502,7 +521,7 @@ void main()
     vec3 n = normalize(gradF(p)); // surface normal
 
     // visualize original surface normal in RGB
-    if(uShowNormals == 1)
+    if(uDisplayMode == DISPLAY_NORMALS)
     {
         vec3 normalColor = n * 0.5 + 0.5;
         fragColor = vec4(normalColor, 1.0);

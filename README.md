@@ -113,6 +113,7 @@ The program needs OpenGL 3.3 or newer. It opens a window showing scene 1, ray tr
 - **4, 5, 6, 7, 8:** choose a polygon scene
 - **M:** switch between Harnack tracing (the default) and fixed-step marching
 - **N:** toggle RGB surface normal visualization
+- **S:** print step counts for the current view (rendered offscreen)
 - **Up / Down arrows:** double / halve the fixed step size `eta` (starts at 0.01, range 0.00125 to 0.64). Only affects fixed-step marching.
 - **P:** switch between perspective and orthographic
 - **R:** reset the camera
