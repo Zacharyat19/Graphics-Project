@@ -326,6 +326,7 @@ static void on_key(GLFWwindow *window, int key, int scancode, int action, int mo
 		scene = 8;
 		repaint();
 		break;
+	}
 }
 
 // Ctrl + left-click starts panning; releasing the button stops it
