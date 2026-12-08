@@ -34,6 +34,8 @@ const float PI = 3.14159265; // for the solid angle (polygon scenes)
 const float PERIOD = 4.0 * PI; // solid angle repeats every 4pi (2pi * omega, with omega = 2)
 const float PHI = 2.0 * PI;    // target level: the surface is where the solid angle is 2pi (mod 4pi)
 
+const int MAX_MARCH_STEPS = 8192; // Fixed-step cap: smallest eta (0.00125) across the widest bounding sphere (~3.2) needs ~2550
+
 /*
     Signed solid angle of the polygon uPoly seen from x (paper Eq. 10).
     The polygon is split into a fan of triangles (p_i, p_i+1, z) around the
@@ -337,7 +339,7 @@ float marchFixed(vec3 origin, vec3 dir, float tMin, float tMax)
     float t = tMin;
     float prev = band(f(origin + t * dir));
 
-    for(int i = 0; i < MAX_ITERS; ++i)
+    for(int i = 0; i < MAX_MARCH_STEPS; ++i)
     {
         t = t + uEta;
         if(t > tMax)
@@ -388,7 +390,7 @@ float marchFixedWrapped(vec3 origin, vec3 dir, float tMin, float tMax)
         return -1.0;
     float t = tMin;
     float prev = wrappedResidual(f(origin + t * dir));
-    for(int i = 0; i < MAX_ITERS; ++i) // advance along the ray using fixed step size
+    for(int i = 0; i < MAX_MARCH_STEPS; ++i) // advance along the ray using fixed step size
     {
         float tBefore = t;
         t = min(t + uEta, tMax);
