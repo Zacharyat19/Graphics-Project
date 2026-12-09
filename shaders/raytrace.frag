@@ -23,7 +23,7 @@ uniform vec3 uPoly[16];    // corners of the current polygon (scenes 4-8), up to
 uniform int uPolyCount;    // how many corners of uPoly are used
 uniform vec3 uBound;       // center of the bounding sphere rays are clipped to
 uniform float uRadius;     // radius of the bounding sphere
-uniform int uDisplayMode;  // which view to draw: one of DISPLAY_* below (N key)
+uniform int uDisplayMode;  // which view to draw: one of DISPLAY_* below (N, H keys)
 
 const int MAX_ITERS = 1000; // max steps per ray
 const float H = 0.001;      // small offset for finite-difference gradients
@@ -41,6 +41,8 @@ const int DISPLAY_SHADED = 0;
 const int DISPLAY_NORMALS = 1;
 const int DISPLAY_HEATMAP = 2;
 const int DISPLAY_STEP_COUNT = 3;
+
+const float LEGEND_WIDTH = 0.03; // Heatmap legend (fraction of the screen width)
 
 int stepCount = 0; // Iterations for this pixels ray
 
@@ -441,8 +443,52 @@ float marchFixedWrapped(vec3 origin, vec3 dir, float tMin, float tMax)
     return -1.0;
 }
 
+// Viridis colors (#440154, #3b528b, #21918c, #5ec962, #fde725)
+vec3 heatmapColor(float x)
+{
+    const vec3 color0 = vec3(0.267, 0.004, 0.329);
+    const vec3 color1 = vec3(0.231, 0.322, 0.545);
+    const vec3 color2 = vec3(0.129, 0.569, 0.549);
+    const vec3 color3 = vec3(0.369, 0.788, 0.384);
+    const vec3 color4 = vec3(0.992, 0.906, 0.145);
+
+    x = clamp(x, 0.0, 1.0) * 4.0;
+
+    if (x < 1.0) { return mix(color0, color1, x); }
+    if (x < 2.0) { return mix(color1, color2, x - 1.0); }
+    if (x < 3.0) { return mix(color2, color3, x - 2.0); }
+
+    return mix(color3, color4, x - 3.0);
+}
+
+// Map steps to heatmap value (log scale, 0 = no steps, 1 = MAX_MARCH_STEPS)
+float heatmapValue(float steps)
+{
+    return log(1.0 + steps) / log(1.0 + float(MAX_MARCH_STEPS));
+}
+
+// Legend strip (ticks at 1, 10, 100 and 1000 steps)
+vec3 heatmapLegend(float y, float pixelHeight)
+{
+    for (int k = 0; k < 4; k++)
+    {
+        if (abs(y - heatmapValue(pow(10.0, float(k)))) < pixelHeight) { return vec3(1.0); }
+    }
+
+    return heatmapColor(y);
+}
+
 void main()
 {
+    // Heatmap legend (drawn on right screen edge)
+    float pixelHeight = fwidth(uv.y);
+
+    if (uDisplayMode == DISPLAY_HEATMAP && uv.x > 1.0 - LEGEND_WIDTH)
+    {
+        fragColor = vec4(heatmapLegend(uv.y, pixelHeight), 1.0);
+        return;
+    }
+
     /*
         Ray for this pixel: unproject the pixel at the near plane (z = -1)
         and far plane (z = 1) of NDC, then divide by w.
@@ -506,6 +552,13 @@ void main()
     if (uDisplayMode == DISPLAY_STEP_COUNT)
     {
         fragColor = vec4(float(stepCount), t >= 0.0 ? 1.0 : 0.0, 1.0, 1.0);
+        return;
+    }
+
+    // stepCount heatmap
+    if (uDisplayMode == DISPLAY_HEATMAP)
+    {
+        fragColor = vec4(heatmapColor(heatmapValue(float(stepCount))), 1.0);
         return;
     }
 

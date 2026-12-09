@@ -413,6 +413,11 @@ static void on_key(GLFWwindow *window, int key, int scancode, int action, int mo
 	case GLFW_KEY_S: // print step-count stats for the current view
 		printStepStats();
 		break;
+	case GLFW_KEY_H: // toggle step-count heatmap
+		displayMode = (displayMode == DisplayMode::Heatmap) ? DisplayMode::Shaded : DisplayMode::Heatmap;
+		printf("Heatmap: %s\n", displayMode == DisplayMode::Heatmap ? "ON" : "OFF");
+		repaint();
+		break;
 	case GLFW_KEY_N: // switch normal vector display mode
 		displayMode = (displayMode == DisplayMode::Normals) ? DisplayMode::Shaded : DisplayMode::Normals;
 		printf("Normal visualization: %s\n", displayMode == DisplayMode::Normals ? "ON" : "OFF");
