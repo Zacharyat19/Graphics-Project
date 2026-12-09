@@ -7,10 +7,13 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
+
+constexpr const char* WindowTitle = "Ray Tracing Harmonic Functions";
 
 static GLFWwindow *window;
 static Camera camera; // orbit camera around the origin
@@ -24,7 +27,44 @@ static bool needs_repaint = true; // redraw only when something changes
 static float eta = 0.01f; // fixed-step marching step size (Up/Down arrows), sent as uEta
 static int method = 0;    // 0 = Harnack tracing, 1 = original fixed-step marching (M key), sent as uMethod, 2 = wraparound-aware fixed-step marching
 static int scene = 1;     // 1-3 spherical harmonics, 4-8 solid angle polygons (number keys), sent as uScene
-static bool show_normals = false; // grayscale lighting when program started
+
+// Which view the shader draws, sent as uDisplayMode (values must match raytrace.frag)
+enum class DisplayMode
+{
+	Shaded = 0,
+	Normals = 1,
+	Heatmap = 2,
+	StepCount = 3
+};
+
+static DisplayMode displayMode = DisplayMode::Shaded;
+
+// C key (redraw every frame with vsync off, GPU time in the title)
+static bool continuousRender = false;
+
+// GPU time (ms) avg over last half second
+static GLuint timerQuery = 0;
+static double gpuTimeSum = 0.0;
+static int gpuFrames = 0;
+static double lastTitleUpdate = 0.0;
+
+// Offscreen float target for step-count readback (S key, benchmarks). Fixed size so results don't depend on the window
+constexpr int BenchWidth = 1280;
+constexpr int BenchHeight = 720;
+
+static GLuint benchFbo = 0;
+static GLuint benchTexture = 0;
+
+// Step counts from one step-count draw, over pixels inside the bounding sphere
+struct StepStats
+{
+	long tracedPixels = 0;
+	long hitPixels = 0;
+	double averageSteps = 0.0;
+	double averageHitSteps = 0.0;
+	float p95Steps = 0.0f;
+	float maxSteps = 0.0f;
+};
 
 // Closed loops for the nonplanar polygon scenes 4-8. The shader renders the
 // smooth surface spanning the current loop.
@@ -57,6 +97,7 @@ static PanInfo pan_info = { false, glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(0
 
 static void create_window_and_context();
 static void load_shaders();
+static void initBenchTarget();
 static void display();
 
 static void on_resize(GLFWwindow *window, int width, int height);
@@ -80,6 +121,9 @@ int main()
 	// The quad's corners are generated in quad.vert from gl_VertexID.
 	glGenVertexArrays(1, &quad_vao);
 
+	initBenchTarget();
+	glGenQueries(1, &timerQuery);
+
 	// Input callbacks
 	glfwSetFramebufferSizeCallback(window, on_resize);
 	glfwSetKeyCallback(window, on_key);
@@ -95,15 +139,19 @@ int main()
 
 	glfwShowWindow(window);
 
-	// Main loop: sleep until there is input, and redraw only when needed
+	// Main loop: sleep until there is input and redraw only when needed, OR redraw every frame in continuous mode
 	while (!glfwWindowShouldClose(window))
 	{
-		if (needs_repaint)
-			display();
-		glfwWaitEvents();
+		if (continuousRender || needs_repaint) { display(); }
+
+		if (continuousRender) { glfwPollEvents(); }
+		else { glfwWaitEvents(); }
 	}
 
+	glDeleteQueries(1, &timerQuery);
 	glDeleteVertexArrays(1, &quad_vao);
+	glDeleteFramebuffers(1, &benchFbo);
+	glDeleteTextures(1, &benchTexture);
 	delete raytrace_shader;
 	glfwTerminate();
 	return 0;
@@ -119,7 +167,7 @@ static void create_window_and_context()
 	glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE); // required on macOS
 	glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);            // shown once setup is done
 
-	window = glfwCreateWindow(800, 600, "Ray Tracing Harmonic Functions", nullptr, nullptr);
+	window = glfwCreateWindow(800, 600, WindowTitle, nullptr, nullptr);
 	if (!window)
 	{
 		const char *desc;
@@ -159,16 +207,10 @@ static void repaint()
 	needs_repaint = true;
 }
 
-// Draws one frame: sends the camera and settings to the shader, then draws a
-// quad covering the whole window so the fragment shader runs once per pixel.
-static void display()
+// Sets all uniforms and draws the full-screen quad to the bound framebuffer,
+// so the fragment shader runs once per pixel
+static void drawScene()
 {
-	needs_repaint = false;
-
-	glViewport(0, 0, camera.width(), camera.height());
-	glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-	glClear(GL_COLOR_BUFFER_BIT);
-
 	raytrace_shader->use();
 
 	// Uniforms must be set after use(). The names must match the uniforms in raytrace.frag.
@@ -181,7 +223,7 @@ static void display()
 	glUniform1f(glGetUniformLocation(raytrace_shader->id(), "uEta"), eta);       // fixed-step size
 	glUniform1i(glGetUniformLocation(raytrace_shader->id(), "uMethod"), method); // which tracer to use
 	glUniform1i(glGetUniformLocation(raytrace_shader->id(), "uScene"), scene);   // which function to render
-	glUniform1i(glGetUniformLocation(raytrace_shader->id(), "uShowNormals"), show_normals ? 1:0); // uniform to shader
+	glUniform1i(glGetUniformLocation(raytrace_shader->id(), "uDisplayMode"), static_cast<int>(displayMode)); // which view to draw
 
 	// Bounding sphere for ray clipping: the unit ball for the spherical harmonics
 	// (scenes 1-3), or a sphere around the current polygon's corners (scenes 4-8).
@@ -226,8 +268,136 @@ static void display()
 	glBindVertexArray(quad_vao);
 	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 	raytrace_shader->done();
+}
+
+// Draws one frame to the window
+static void display()
+{
+	needs_repaint = false;
+
+	glViewport(0, 0, camera.width(), camera.height());
+	glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+	glClear(GL_COLOR_BUFFER_BIT);
+
+	// Draw (timed)
+	glBeginQuery(GL_TIME_ELAPSED, timerQuery);
+	drawScene();
+	glEndQuery(GL_TIME_ELAPSED);
+
+	GLuint64 gpuTime = 0;
+	glGetQueryObjectui64v(timerQuery, GL_QUERY_RESULT, &gpuTime);
+	gpuTimeSum += gpuTime * 1e-6;
+	gpuFrames++;
+
+	// Avg GPU time in the title (updated every half second)
+	const double now = glfwGetTime();
+	if (continuousRender && now - lastTitleUpdate > 0.5)
+	{
+		char title[64];
+		snprintf(title, sizeof(title), "%s | GPU %.2f ms", WindowTitle, gpuTimeSum / gpuFrames);
+		glfwSetWindowTitle(window, title);
+
+		gpuTimeSum = 0.0;
+		gpuFrames = 0;
+		lastTitleUpdate = now;
+	}
 
 	glfwSwapBuffers(window);
+}
+
+// Float color target, so step counts aren't clamped to 0-1
+static void initBenchTarget()
+{
+	glGenTextures(1, &benchTexture);
+	glBindTexture(GL_TEXTURE_2D, benchTexture);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, BenchWidth, BenchHeight, 0, GL_RGBA, GL_FLOAT, nullptr);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glBindTexture(GL_TEXTURE_2D, 0);
+
+	glGenFramebuffers(1, &benchFbo);
+	glBindFramebuffer(GL_FRAMEBUFFER, benchFbo);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, benchTexture, 0);
+
+	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+	{
+		printf("Benchmark framebuffer incomplete\n");
+	}
+
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+// Draws in step-count mode to the bound float target and reads back (steps, hit, traced) per pixel.
+// The caller binds benchFbo and sets the viewport and camera to the benchmark size
+static StepStats measureSteps()
+{
+	const DisplayMode savedMode = displayMode;
+	displayMode = DisplayMode::StepCount;
+	drawScene();
+	displayMode = savedMode;
+
+	std::vector<float> pixels(BenchWidth * BenchHeight * 4);
+	glReadPixels(0, 0, BenchWidth, BenchHeight, GL_RGBA, GL_FLOAT, pixels.data());
+
+	StepStats stats;
+	std::vector<float> tracedSteps; // Kept for the percentile
+	tracedSteps.reserve(BenchWidth * BenchHeight);
+	double stepSum = 0.0;
+	double hitStepSum = 0.0;
+
+	for (int i = 0; i < BenchWidth * BenchHeight; i++)
+	{
+		const float steps = pixels[4 * i];
+		const bool hit = pixels[4 * i + 1] > 0.5f;
+		const bool traced = pixels[4 * i + 2] > 0.5f;
+		if (!traced) { continue; }
+
+		tracedSteps.push_back(steps);
+		stepSum += steps;
+		stats.maxSteps = std::max(stats.maxSteps, steps);
+
+		if (hit)
+		{
+			hitStepSum += steps;
+			stats.hitPixels++;
+		}
+	}
+
+	stats.tracedPixels = (long)tracedSteps.size();
+	if (stats.tracedPixels == 0) { return stats; }
+
+	stats.averageSteps = stepSum / stats.tracedPixels;
+	if (stats.hitPixels > 0) { stats.averageHitSteps = hitStepSum / stats.hitPixels; }
+
+	// 95th percentile
+	const size_t p95Index = tracedSteps.size() * 95 / 100;
+	std::nth_element(tracedSteps.begin(), tracedSteps.begin() + p95Index, tracedSteps.end());
+	stats.p95Steps = tracedSteps[p95Index];
+
+	return stats;
+}
+
+// S key: step counts for the current scene, method, eta and camera, rendered offscreen at the benchmark size
+static void printStepStats()
+{
+	static const char *methodNames[] = { "Harnack", "Fixed-step", "Fixed-step (wrapped)" };
+
+	const int savedWidth = camera.width();
+	const int savedHeight = camera.height();
+
+	camera.set_size(BenchWidth, BenchHeight);
+	glBindFramebuffer(GL_FRAMEBUFFER, benchFbo);
+	glViewport(0, 0, BenchWidth, BenchHeight);
+
+	const StepStats stats = measureSteps();
+
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	camera.set_size(savedWidth, savedHeight);
+
+	const double hitPercent = stats.tracedPixels > 0 ? 100.0 * stats.hitPixels / stats.tracedPixels : 0.0;
+	printf("Scene %d | %s | eta %.5f\n", scene, methodNames[method], eta);
+	printf("  Steps: avg %.1f, avg on hits %.1f, p95 %.0f, max %.0f\n", stats.averageSteps, stats.averageHitSteps, stats.p95Steps, stats.maxSteps);
+	printf("  Hits: %ld of %ld traced pixels (%.1f%%)\n", stats.hitPixels, stats.tracedPixels, hitPercent);
 }
 
 // Window resized: update the camera's aspect ratio and redraw
@@ -275,9 +445,26 @@ static void on_key(GLFWwindow *window, int key, int scancode, int action, int mo
 		}
 		repaint();
 		break;
+	case GLFW_KEY_C: // toggle continuous rendering (vsync off, redraw every frame)
+		continuousRender = !continuousRender;
+		glfwSwapInterval(continuousRender ? 0 : 1);
+		gpuTimeSum = 0.0;
+		gpuFrames = 0;
+		if (!continuousRender) { glfwSetWindowTitle(window, WindowTitle); }
+		printf("Continuous rendering: %s\n", continuousRender ? "ON" : "OFF");
+		repaint();
+		break;
+	case GLFW_KEY_S: // print step-count stats for the current view
+		printStepStats();
+		break;
+	case GLFW_KEY_H: // toggle step-count heatmap
+		displayMode = (displayMode == DisplayMode::Heatmap) ? DisplayMode::Shaded : DisplayMode::Heatmap;
+		printf("Heatmap: %s\n", displayMode == DisplayMode::Heatmap ? "ON" : "OFF");
+		repaint();
+		break;
 	case GLFW_KEY_N: // switch normal vector display mode
-		show_normals = !show_normals;
-		printf("Normal visualization: %s\n", show_normals ? "ON" : "OFF");
+		displayMode = (displayMode == DisplayMode::Normals) ? DisplayMode::Shaded : DisplayMode::Normals;
+		printf("Normal visualization: %s\n", displayMode == DisplayMode::Normals ? "ON" : "OFF");
 		repaint();
 		break;
 	case GLFW_KEY_UP: // double eta (faster, but rays can skip thin surfaces)

@@ -23,7 +23,7 @@ uniform vec3 uPoly[16];    // corners of the current polygon (scenes 4-8), up to
 uniform int uPolyCount;    // how many corners of uPoly are used
 uniform vec3 uBound;       // center of the bounding sphere rays are clipped to
 uniform float uRadius;     // radius of the bounding sphere
-uniform int uShowNormals;
+uniform int uDisplayMode;  // which view to draw: one of DISPLAY_* below (N, H keys)
 
 const int MAX_ITERS = 1000; // max steps per ray
 const float H = 0.001;      // small offset for finite-difference gradients
@@ -33,6 +33,18 @@ const float EPSILON = 0.001; // Harnack stopping tolerance (about the distance t
 const float PI = 3.14159265; // for the solid angle (polygon scenes)
 const float PERIOD = 4.0 * PI; // solid angle repeats every 4pi (2pi * omega, with omega = 2)
 const float PHI = 2.0 * PI;    // target level: the surface is where the solid angle is 2pi (mod 4pi)
+
+const int MAX_MARCH_STEPS = 8192; // Fixed-step cap: smallest eta (0.00125) across the widest bounding sphere (~3.2) needs ~2550
+
+// Views selected by uDisplayMode (values must match DisplayMode in main.cpp)
+const int DISPLAY_SHADED = 0;
+const int DISPLAY_NORMALS = 1;
+const int DISPLAY_HEATMAP = 2;
+const int DISPLAY_STEP_COUNT = 3;
+
+const float LEGEND_WIDTH = 0.03; // Heatmap legend (fraction of the screen width)
+
+int stepCount = 0; // Iterations for this pixels ray
 
 /*
     Signed solid angle of the polygon uPoly seen from x (paper Eq. 10).
@@ -212,6 +224,7 @@ float harnackTrace(vec3 origin, vec3 dir, float tMin, float tMax)
 
     for(int i = 0; i < MAX_ITERS; ++i)
     {
+        stepCount++;
         if(t > tMax)
         {
             break; // left the bounding sphere without hitting the surface
@@ -248,6 +261,7 @@ float harnackTraceAngle(vec3 origin, vec3 dir, float tMin, float tMax)
 
     for(int i = 0; i < MAX_ITERS; ++i)
     {
+        stepCount++;
         if(t > tMax)
         {
             break; // left the sphere without hitting the surface
@@ -337,8 +351,9 @@ float marchFixed(vec3 origin, vec3 dir, float tMin, float tMax)
     float t = tMin;
     float prev = band(f(origin + t * dir));
 
-    for(int i = 0; i < MAX_ITERS; ++i)
+    for(int i = 0; i < MAX_MARCH_STEPS; ++i)
     {
+        stepCount++;
         t = t + uEta;
         if(t > tMax)
         {
@@ -388,8 +403,9 @@ float marchFixedWrapped(vec3 origin, vec3 dir, float tMin, float tMax)
         return -1.0;
     float t = tMin;
     float prev = wrappedResidual(f(origin + t * dir));
-    for(int i = 0; i < MAX_ITERS; ++i) // advance along the ray using fixed step size
+    for(int i = 0; i < MAX_MARCH_STEPS; ++i) // advance along the ray using fixed step size
     {
+        stepCount++;
         float tBefore = t;
         t = min(t + uEta, tMax);
         if(t <= tBefore)
@@ -427,8 +443,52 @@ float marchFixedWrapped(vec3 origin, vec3 dir, float tMin, float tMax)
     return -1.0;
 }
 
+// Viridis colors (#440154, #3b528b, #21918c, #5ec962, #fde725)
+vec3 heatmapColor(float x)
+{
+    const vec3 color0 = vec3(0.267, 0.004, 0.329);
+    const vec3 color1 = vec3(0.231, 0.322, 0.545);
+    const vec3 color2 = vec3(0.129, 0.569, 0.549);
+    const vec3 color3 = vec3(0.369, 0.788, 0.384);
+    const vec3 color4 = vec3(0.992, 0.906, 0.145);
+
+    x = clamp(x, 0.0, 1.0) * 4.0;
+
+    if (x < 1.0) { return mix(color0, color1, x); }
+    if (x < 2.0) { return mix(color1, color2, x - 1.0); }
+    if (x < 3.0) { return mix(color2, color3, x - 2.0); }
+
+    return mix(color3, color4, x - 3.0);
+}
+
+// Map steps to heatmap value (log scale, 0 = no steps, 1 = MAX_MARCH_STEPS)
+float heatmapValue(float steps)
+{
+    return log(1.0 + steps) / log(1.0 + float(MAX_MARCH_STEPS));
+}
+
+// Legend strip (ticks at 1, 10, 100 and 1000 steps)
+vec3 heatmapLegend(float y, float pixelHeight)
+{
+    for (int k = 0; k < 4; k++)
+    {
+        if (abs(y - heatmapValue(pow(10.0, float(k)))) < pixelHeight) { return vec3(1.0); }
+    }
+
+    return heatmapColor(y);
+}
+
 void main()
 {
+    // Heatmap legend (drawn on right screen edge)
+    float pixelHeight = fwidth(uv.y);
+
+    if (uDisplayMode == DISPLAY_HEATMAP && uv.x > 1.0 - LEGEND_WIDTH)
+    {
+        fragColor = vec4(heatmapLegend(uv.y, pixelHeight), 1.0);
+        return;
+    }
+
     /*
         Ray for this pixel: unproject the pixel at the near plane (z = -1)
         and far plane (z = 1) of NDC, then divide by w.
@@ -488,6 +548,20 @@ void main()
             t = marchFixed(origin, dir, tMin, tMax); // original fixed-step for scenes 1-3
     }
 
+    // Benchmark readback (steps, hit, traced)
+    if (uDisplayMode == DISPLAY_STEP_COUNT)
+    {
+        fragColor = vec4(float(stepCount), t >= 0.0 ? 1.0 : 0.0, 1.0, 1.0);
+        return;
+    }
+
+    // stepCount heatmap
+    if (uDisplayMode == DISPLAY_HEATMAP)
+    {
+        fragColor = vec4(heatmapColor(heatmapValue(float(stepCount))), 1.0);
+        return;
+    }
+
     // ray crossed the bounding sphere without hitting the surface: background
     if(t < 0.0)
     {
@@ -500,7 +574,7 @@ void main()
     vec3 n = normalize(gradF(p)); // surface normal
 
     // visualize original surface normal in RGB
-    if(uShowNormals == 1)
+    if(uDisplayMode == DISPLAY_NORMALS)
     {
         vec3 normalColor = n * 0.5 + 0.5;
         fragColor = vec4(normalColor, 1.0);
