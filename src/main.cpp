@@ -37,6 +37,9 @@ enum class DisplayMode
 
 static DisplayMode displayMode = DisplayMode::Shaded;
 
+// C key (redraw every frame with vsync off)
+static bool continuousRender = false;
+
 // Offscreen float target for step-count readback (S key, benchmarks). Fixed size so results don't depend on the window
 constexpr int BenchWidth = 1280;
 constexpr int BenchHeight = 720;
@@ -127,12 +130,13 @@ int main()
 
 	glfwShowWindow(window);
 
-	// Main loop: sleep until there is input, and redraw only when needed
+	// Main loop: sleep until there is input and redraw only when needed, OR redraw every frame in continuous mode
 	while (!glfwWindowShouldClose(window))
 	{
-		if (needs_repaint)
-			display();
-		glfwWaitEvents();
+		if (continuousRender || needs_repaint) { display(); }
+
+		if (continuousRender) { glfwPollEvents(); }
+		else { glfwWaitEvents(); }
 	}
 
 	glDeleteVertexArrays(1, &quad_vao);
@@ -408,6 +412,12 @@ static void on_key(GLFWwindow *window, int key, int scancode, int action, int mo
 		{
 			printf("Wrapped Fixed-step Marching\n");
 		}
+		repaint();
+		break;
+	case GLFW_KEY_C: // toggle continuous rendering (vsync off, redraw every frame)
+		continuousRender = !continuousRender;
+		glfwSwapInterval(continuousRender ? 0 : 1);
+		printf("Continuous rendering: %s\n", continuousRender ? "ON" : "OFF");
 		repaint();
 		break;
 	case GLFW_KEY_S: // print step-count stats for the current view
