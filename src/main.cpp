@@ -13,6 +13,8 @@
 #include <cstdlib>
 #include <vector>
 
+constexpr const char* WindowTitle = "Ray Tracing Harmonic Functions";
+
 static GLFWwindow *window;
 static Camera camera; // orbit camera around the origin
 
@@ -37,8 +39,14 @@ enum class DisplayMode
 
 static DisplayMode displayMode = DisplayMode::Shaded;
 
-// C key (redraw every frame with vsync off)
+// C key (redraw every frame with vsync off, GPU time in the title)
 static bool continuousRender = false;
+
+// GPU time (ms) avg over last half second
+static GLuint timerQuery = 0;
+static double gpuTimeSum = 0.0;
+static int gpuFrames = 0;
+static double lastTitleUpdate = 0.0;
 
 // Offscreen float target for step-count readback (S key, benchmarks). Fixed size so results don't depend on the window
 constexpr int BenchWidth = 1280;
@@ -114,6 +122,7 @@ int main()
 	glGenVertexArrays(1, &quad_vao);
 
 	initBenchTarget();
+	glGenQueries(1, &timerQuery);
 
 	// Input callbacks
 	glfwSetFramebufferSizeCallback(window, on_resize);
@@ -139,6 +148,7 @@ int main()
 		else { glfwWaitEvents(); }
 	}
 
+	glDeleteQueries(1, &timerQuery);
 	glDeleteVertexArrays(1, &quad_vao);
 	glDeleteFramebuffers(1, &benchFbo);
 	glDeleteTextures(1, &benchTexture);
@@ -157,7 +167,7 @@ static void create_window_and_context()
 	glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE); // required on macOS
 	glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);            // shown once setup is done
 
-	window = glfwCreateWindow(800, 600, "Ray Tracing Harmonic Functions", nullptr, nullptr);
+	window = glfwCreateWindow(800, 600, WindowTitle, nullptr, nullptr);
 	if (!window)
 	{
 		const char *desc;
@@ -269,7 +279,28 @@ static void display()
 	glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 	glClear(GL_COLOR_BUFFER_BIT);
 
+	// Draw (timed)
+	glBeginQuery(GL_TIME_ELAPSED, timerQuery);
 	drawScene();
+	glEndQuery(GL_TIME_ELAPSED);
+
+	GLuint64 gpuTime = 0;
+	glGetQueryObjectui64v(timerQuery, GL_QUERY_RESULT, &gpuTime);
+	gpuTimeSum += gpuTime * 1e-6;
+	gpuFrames++;
+
+	// Avg GPU time in the title (updated every half second)
+	const double now = glfwGetTime();
+	if (continuousRender && now - lastTitleUpdate > 0.5)
+	{
+		char title[64];
+		snprintf(title, sizeof(title), "%s | GPU %.2f ms", WindowTitle, gpuTimeSum / gpuFrames);
+		glfwSetWindowTitle(window, title);
+
+		gpuTimeSum = 0.0;
+		gpuFrames = 0;
+		lastTitleUpdate = now;
+	}
 
 	glfwSwapBuffers(window);
 }
@@ -417,6 +448,9 @@ static void on_key(GLFWwindow *window, int key, int scancode, int action, int mo
 	case GLFW_KEY_C: // toggle continuous rendering (vsync off, redraw every frame)
 		continuousRender = !continuousRender;
 		glfwSwapInterval(continuousRender ? 0 : 1);
+		gpuTimeSum = 0.0;
+		gpuFrames = 0;
+		if (!continuousRender) { glfwSetWindowTitle(window, WindowTitle); }
 		printf("Continuous rendering: %s\n", continuousRender ? "ON" : "OFF");
 		repaint();
 		break;
