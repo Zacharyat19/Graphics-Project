@@ -35,14 +35,14 @@ Working now:
   | 4 | nonplanar octagon (the authors' example), corners alternating between `y = 0` and `y = 1` | a curved, crown-shaped sheet |
   | 5 | flat quad (an arrowhead in the plane `y = 0`) | flat: a check that the method is correct |
   | 6 | bent quad (the same arrowhead with its corners lifted slightly) | a gently curved sheet |
-  | 7 | saddle quad | a curved quadrilatral with alternating corner heights |
+  | 7 | saddle quad | a curved quadrilateral with alternating corner heights |
   | 8 | star | a ten vertex surface with multiple curved regions |
 
 - **Harnack tracing:** the paper's Algorithm 1 for the spherical harmonics, and Algorithm 2 for the polygons' angle-valued solid angle. Both step by the largest distance guaranteed not to cross the surface.
 - **Fixed-step ray marching** (baseline): steps by `eta` until the ray crosses a target level, then refines the hit with bisection.
 - **Wrapped fixed-step ray marching:** handles the 4π wrapping of solid angles and validates the hit to reduce false surfaces.
-- **M key** to switch Harnack tracing, original fixed-step marching, and wrapped fixed-step marching.
-- **N key** to switch between regular shading and RGB noramal visualization.
+- **M key** to cycle between Harnack tracing, original fixed-step marching and wrapped fixed-step marching.
+- **N key** to switch between regular shading and RGB normal visualization.
 - Numerical safeguards for the Biot–Savart gradient near polygon vertices and edges.
 - Step size (`eta`) adjustable with the arrow keys, to show the trade-off between speed and holes.
 - Lambert + ambient shading with normals from the function's gradient, lit from both sides.
@@ -111,10 +111,10 @@ The program needs OpenGL 3.3 or newer. It opens a window showing scene 1, ray tr
 - **Scroll:** zoom
 - **1, 2, 3:** choose a spherical harmonic scene (see the tables above)
 - **4, 5, 6, 7, 8:** choose a polygon scene
-- **M:** switch between Harnack tracing (the default) and fixed-step marching
+- **M:** cycle between Harnack tracing (the default), original fixed-step marching and wrapped fixed-step marching. On scenes 1-3 both fixed-step modes are the same, since the wrapping only applies to the polygons.
 - **N:** toggle RGB surface normal visualization
 - **H:** toggle step-count heatmap (viridis colors, log scale from 0 to 8192 steps, with a legend on the right screen edge with ticks at 1, 10, 100 and 1000)
-- **S:** print step counts for the current view (rendered offscreen)
+- **S:** print step counts for the current view (rendered offscreen). Steps are not equal work: a Harnack step evaluates `f`, its gradient, `R` and `c`, while a fixed-step step evaluates `f` once, and its bisection steps are not counted. Compare speed with GPU time (C key). Both methods stop a ray after 8192 steps and count it as a miss.
 - **C:** toggle continuous rendering (redraws every frame with vsync off, and avg GPU time in the title (updated every half second))
 - **Up / Down arrows:** double / halve the fixed step size `eta` (starts at 0.01, range 0.00125 to 0.64). Only affects fixed-step marching.
 - **P:** switch between perspective and orthographic

@@ -25,7 +25,7 @@ uniform vec3 uBound;       // center of the bounding sphere rays are clipped to
 uniform float uRadius;     // radius of the bounding sphere
 uniform int uDisplayMode;  // which view to draw: one of DISPLAY_* below (N, H keys)
 
-const int MAX_ITERS = 1000; // max steps per ray
+const int MAX_ITERS = 8192; // Harnack step cap, same as MAX_MARCH_STEPS so both methods follow the same rules
 const float H = 0.001;      // small offset for finite-difference gradients
 
 const float F_STAR = 0.0;    // target level: render the surface f = F_STAR
