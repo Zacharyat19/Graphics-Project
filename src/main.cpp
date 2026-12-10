@@ -11,6 +11,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <fstream>
 #include <vector>
 
 constexpr const char* WindowTitle = "Ray Tracing Harmonic Functions";
@@ -66,6 +68,17 @@ struct StepStats
 	float maxSteps = 0.0f;
 };
 
+// Benchmark run
+constexpr int WarmupFrames = 5;
+constexpr int TimedFrames = 50;
+
+struct BenchConfig
+{
+	int scene;
+	int method;
+	float eta;
+};
+
 // Closed loops for the nonplanar polygon scenes 4-8. The shader renders the
 // smooth surface spanning the current loop.
 static std::vector<std::vector<glm::vec3>> polygons =
@@ -99,6 +112,8 @@ static void create_window_and_context();
 static void load_shaders();
 static void initBenchTarget();
 static void display();
+static bool runBenchmarks(const char *path);
+static void cleanup();
 
 static void on_resize(GLFWwindow *window, int width, int height);
 static void on_key(GLFWwindow *window, int key, int scancode, int action, int mods);
@@ -106,7 +121,7 @@ static void on_mouse_button(GLFWwindow *window, int button, int action, int mods
 static void on_mouse_motion(GLFWwindow *window, double xpos, double ypos);
 static void on_scroll(GLFWwindow *window, double xoffset, double yoffset);
 
-int main()
+int main(int argc, char **argv)
 {
 	if (!glfwInit())
 	{
@@ -137,6 +152,14 @@ int main()
 	glfwGetFramebufferSize(window, &width, &height);
 	camera.set_size(width, height);
 
+	// --benchmark [file] (write benchmark results (default benchmarks.csv) and exit without showing the window)
+	if (argc > 1 && strcmp(argv[1], "--benchmark") == 0)
+	{
+		const bool ok = runBenchmarks(argc > 2 ? argv[2] : "benchmarks.csv");
+		cleanup();
+		return ok ? 0 : 1;
+	}
+
 	glfwShowWindow(window);
 
 	// Main loop: sleep until there is input and redraw only when needed, OR redraw every frame in continuous mode
@@ -148,13 +171,19 @@ int main()
 		else { glfwWaitEvents(); }
 	}
 
+	cleanup();
+	return 0;
+}
+
+// Frees GL objects and closes the window
+static void cleanup()
+{
 	glDeleteQueries(1, &timerQuery);
 	glDeleteVertexArrays(1, &quad_vao);
 	glDeleteFramebuffers(1, &benchFbo);
 	glDeleteTextures(1, &benchTexture);
 	delete raytrace_shader;
 	glfwTerminate();
-	return 0;
 }
 
 // Opens an 800x600 window with an OpenGL 3.3 core context and loads the
@@ -398,6 +427,83 @@ static void printStepStats()
 	printf("Scene %d | %s | eta %.5f\n", scene, methodNames[method], eta);
 	printf("  Steps: avg %.1f, avg on hits %.1f, p95 %.0f, max %.0f\n", stats.averageSteps, stats.averageHitSteps, stats.p95Steps, stats.maxSteps);
 	printf("  Hits: %ld of %ld traced pixels (%.1f%%)\n", stats.hitPixels, stats.tracedPixels, hitPercent);
+}
+
+// Every scene with Harnack plus fixed-step at the specified etas
+static std::vector<BenchConfig> makeBenchConfigs()
+{
+	const float etas[] = { 0.04f, 0.01f, 0.0025f };
+	std::vector<BenchConfig> configs;
+
+	for (int s = 1; s <= 8; s++)
+	{
+		// Polygons use the wraparound-aware marcher
+		const int fixedMethod = (s >= 4) ? 2 : 1;
+
+		configs.push_back({ s, 0, 0.0f });
+		for (const float e : etas) { configs.push_back({ s, fixedMethod, e }); }
+	}
+
+	return configs;
+}
+
+// Median GPU time (ms) of drawScene() into the bound target
+static double measureMedianGpuMs()
+{
+	for (int i = 0; i < WarmupFrames; i++) { drawScene(); }
+
+	std::vector<double> times;
+	for (int i = 0; i < TimedFrames; i++)
+	{
+		glBeginQuery(GL_TIME_ELAPSED, timerQuery);
+		drawScene();
+		glEndQuery(GL_TIME_ELAPSED);
+
+		GLuint64 elapsedNs = 0;
+		glGetQueryObjectui64v(timerQuery, GL_QUERY_RESULT, &elapsedNs);
+		times.push_back(elapsedNs * 1e-6);
+	}
+
+	std::nth_element(times.begin(), times.begin() + TimedFrames / 2, times.end());
+	return times[TimedFrames / 2];
+}
+
+// Renders every config offscreen with the default camera and writes one CSV row each
+static bool runBenchmarks(const char *path)
+{
+	std::ofstream csv(path);
+	if (!csv)
+	{
+		printf("Couldn't open %s\n", path);
+		return false;
+	}
+
+	csv << "scene,method,eta,gpu_ms_median,avg_steps,avg_steps_hit,p95_steps,max_steps,hit_percent\n";
+
+	// Offscreen at the benchmark size
+	camera.set_size(BenchWidth, BenchHeight);
+	glBindFramebuffer(GL_FRAMEBUFFER, benchFbo);
+	glViewport(0, 0, BenchWidth, BenchHeight);
+
+	for (const BenchConfig &config : makeBenchConfigs())
+	{
+		scene = config.scene;
+		method = config.method;
+		eta = config.eta;
+
+		const double gpuMs = measureMedianGpuMs();
+		const StepStats stats = measureSteps();
+		const double hitPercent = stats.tracedPixels > 0 ? 100.0 * stats.hitPixels / stats.tracedPixels : 0.0;
+
+		csv << config.scene << ',' << config.method << ',' << config.eta << ',' << gpuMs << ','
+			<< stats.averageSteps << ',' << stats.averageHitSteps << ',' << stats.p95Steps << ','
+			<< stats.maxSteps << ',' << hitPercent << '\n';
+
+		printf("Scene %d, method %d, eta %g: %.3f ms, avg %.1f steps\n", config.scene, config.method, config.eta, gpuMs, stats.averageSteps);
+	}
+
+	printf("Wrote %s\n", path);
+	return true;
 }
 
 // Window resized: update the camera's aspect ratio and redraw

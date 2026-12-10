@@ -102,6 +102,8 @@ From the `build` directory:
 
 In Visual Studio, right-click `learnply2`, choose **Set as Startup Project**, then press F5.
 
+To benchmark, run `./learnply2 --benchmark [file]`. It renders every scene with Harnack tracing and fixed-step marching (eta 0.04, 0.01, 0.0025) offscreen at 1280x720 with the default camera, writes one row per run to a CSV (default `benchmarks.csv`), and exits without opening a window. Columns: median GPU time over 50 draws, average steps (all traced pixels and hits only), 95th percentile and max steps, and hit percentage.
+
 The program needs OpenGL 3.3 or newer. It opens a window showing scene 1, ray traced with Harnack tracing. Shader compile errors are printed in the terminal at startup.
 
 ### Controls
