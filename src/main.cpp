@@ -32,6 +32,10 @@ static bool needs_repaint = true; // redraw only when something changes
 static float eta = 0.01f; // fixed-step marching step size (Up/Down arrows), sent as uEta
 static int scene = 1;     // 1-3 spherical harmonics, 4-8 solid angle polygons (number keys), sent as uScene
 
+// Range of eta for the Up/Down arrows
+constexpr float MinEta = 0.00125f;
+constexpr float MaxEta = 0.64f;
+
 constexpr int FirstPolygonScene = 4;
 
 // Which tracer to use (M key), sent as uMethod (values must match raytrace.frag)
@@ -688,14 +692,14 @@ static void on_key(GLFWwindow *window, int key, int scancode, int action, int mo
 		repaint();
 		break;
 	case GLFW_KEY_UP: // double eta (faster, but rays can skip thin surfaces)
-		if (eta < 0.5f)
+		if (eta * 2.0f <= MaxEta)
 		{
 			eta = eta * 2.0f;
 			repaint();
 		}
 		break;
 	case GLFW_KEY_DOWN: // halve eta (slower, more accurate)
-		if (eta > 0.002f)
+		if (eta / 2.0f >= MinEta)
 		{
 			eta = eta / 2.0f;
 			repaint();
