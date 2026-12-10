@@ -21,7 +21,7 @@
 constexpr const char* WindowTitle = "Ray Tracing Harmonic Functions";
 
 static GLFWwindow *window;
-static Camera camera; // orbit camera around the origin
+static Camera camera; // orbit camera around its target
 
 static ShaderProgram *raytrace_shader = nullptr; // quad.vert + raytrace.frag
 static GLuint quad_vao = 0;                      // empty VAO used to draw the full-screen quad
@@ -30,8 +30,19 @@ static glm::vec2 mouse_pos;       // last mouse position, in window pixels
 static bool needs_repaint = true; // redraw only when something changes
 
 static float eta = 0.01f; // fixed-step marching step size (Up/Down arrows), sent as uEta
-static int method = 0;    // 0 = Harnack tracing, 1 = original fixed-step marching (M key), sent as uMethod, 2 = wraparound-aware fixed-step marching
 static int scene = 1;     // 1-3 spherical harmonics, 4-8 solid angle polygons (number keys), sent as uScene
+
+constexpr int FirstPolygonScene = 4;
+
+// Which tracer to use (M key), sent as uMethod (values must match raytrace.frag)
+enum class Method
+{
+	Harnack = 0,
+	Fixed = 1,       // Original fixed-step marching
+	FixedWrapped = 2 // Wraparound-aware fixed-step marching
+};
+
+static Method method = Method::Harnack;
 
 // Which view the shader draws, sent as uDisplayMode (values must match raytrace.frag)
 enum class DisplayMode
@@ -43,6 +54,22 @@ enum class DisplayMode
 };
 
 static DisplayMode displayMode = DisplayMode::Shaded;
+
+// Uniform locations in raytrace.frag, looked up once after load_shaders
+struct UniformLocations
+{
+	GLint invViewProj;
+	GLint eta;
+	GLint method;
+	GLint scene;
+	GLint displayMode;
+	GLint poly;
+	GLint polyCount;
+	GLint bound;
+	GLint radius;
+};
+
+static UniformLocations uniforms;
 
 // C key (redraw every frame with vsync off, GPU time in the title)
 static bool continuousRender = false;
@@ -81,11 +108,11 @@ constexpr int TimedFrames = 50;
 struct BenchConfig
 {
 	int scene;
-	int method;
+	Method method;
 	float eta;
 };
 
-// Closed loops for the nonplanar polygon scenes 4-8. The shader renders the
+// Closed loops for the polygon scenes 4-8. The shader renders the
 // smooth surface spanning the current loop.
 static std::vector<std::vector<glm::vec3>> polygons =
 {
@@ -98,7 +125,7 @@ static std::vector<std::vector<glm::vec3>> polygons =
 	{{1, 0.1f, 1}, {0, 0.2f, -1}, {-1, 0.1f, 1}, {0, 0, -0.5f}},
 	// Scene 7: saddle quad (same height opposite corners, adjacent corners alternate)
 	{{-1.0f, 0.6f, -1.0f}, {1.0f, -0.6f, -1.0f}, {1.0f, 0.6f, 1.0f}, {-1.0f, -0.6f, 1.0f}},
-	// Scene 8: star shaped (five outr, inner, multiple concave corners)
+	// Scene 8: star (five outer and five inner corners, so several are concave)
 	{{0.0000f, 0.5f, -1.2000f},{ 0.3233f, -0.3f, -0.4450f}, { 1.1413f,  0.5f, -0.3708f}, { 0.5231f, -0.3f,  0.1700f}, { 0.7053f,  0.5f,  0.9708f},
 	{ 0.0000f, -0.3f,  0.5500f}, {-0.7053f,  0.5f,  0.9708f}, {-0.5231f, -0.3f,  0.1700f}, {-1.1413f,  0.5f, -0.3708f}, {-0.3233f, -0.3f, -0.4450f}},
 };
@@ -116,6 +143,7 @@ static PanInfo pan_info = { false, glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(0
 
 static void create_window_and_context();
 static void load_shaders();
+static void cacheUniformLocations();
 static void initBenchTarget();
 static void display();
 static bool runBenchmarks(const char *path);
@@ -137,6 +165,7 @@ int main(int argc, char **argv)
 
 	create_window_and_context();
 	load_shaders();
+	cacheUniformLocations();
 
 	// Core profile needs a VAO bound to draw, even with no vertex attributes.
 	// The quad's corners are generated in quad.vert from gl_VertexID.
@@ -236,6 +265,22 @@ static void load_shaders()
 	raytrace_shader->link();
 }
 
+// The names must match the uniforms in raytrace.frag
+static void cacheUniformLocations()
+{
+	const GLuint id = raytrace_shader->id();
+
+	uniforms.invViewProj = glGetUniformLocation(id, "uInvViewProj");
+	uniforms.eta = glGetUniformLocation(id, "uEta");
+	uniforms.method = glGetUniformLocation(id, "uMethod");
+	uniforms.scene = glGetUniformLocation(id, "uScene");
+	uniforms.displayMode = glGetUniformLocation(id, "uDisplayMode");
+	uniforms.poly = glGetUniformLocation(id, "uPoly");
+	uniforms.polyCount = glGetUniformLocation(id, "uPolyCount");
+	uniforms.bound = glGetUniformLocation(id, "uBound");
+	uniforms.radius = glGetUniformLocation(id, "uRadius");
+}
+
 // Marks the window to be redrawn on the next pass of the main loop
 static void repaint()
 {
@@ -248,9 +293,9 @@ static void sceneBounds(glm::vec3 &center, float &radius)
 {
 	center = glm::vec3(0.0f);
 	radius = 1.0f;
-	if (scene < 4) { return; }
+	if (scene < FirstPolygonScene) { return; }
 
-	const std::vector<glm::vec3> &poly = polygons[scene - 4];
+	const std::vector<glm::vec3> &poly = polygons[scene - FirstPolygonScene];
 
 	// Center: the average of the corners
 	for (const auto &p : poly)
@@ -275,7 +320,7 @@ static void sceneBounds(glm::vec3 &center, float &radius)
 	radius += 0.05f;
 }
 
-// For the B key and benchmarks (oblique view that fits the current scenes bounding sphere)
+// For the B key and benchmarks (oblique view that fits the current scene's bounding sphere)
 static void setBenchmarkCamera()
 {
 	glm::vec3 center;
@@ -297,34 +342,34 @@ static void drawScene()
 {
 	raytrace_shader->use();
 
-	// Uniforms must be set after use(). The names must match the uniforms in raytrace.frag.
+	// Uniforms must be set after use(). Locations are looked up once in cacheUniformLocations
 
 	// Inverse view-projection matrix: lets the shader turn each pixel's screen
 	// position back into a 3D ray (screen -> world).
 	glm::mat4 inv_view_proj = glm::inverse(camera.projection() * camera.view());
-	glUniformMatrix4fv(glGetUniformLocation(raytrace_shader->id(), "uInvViewProj"), 1, GL_FALSE, glm::value_ptr(inv_view_proj));
+	glUniformMatrix4fv(uniforms.invViewProj, 1, GL_FALSE, glm::value_ptr(inv_view_proj));
 
-	glUniform1f(glGetUniformLocation(raytrace_shader->id(), "uEta"), eta);       // fixed-step size
-	glUniform1i(glGetUniformLocation(raytrace_shader->id(), "uMethod"), method); // which tracer to use
-	glUniform1i(glGetUniformLocation(raytrace_shader->id(), "uScene"), scene);   // which function to render
-	glUniform1i(glGetUniformLocation(raytrace_shader->id(), "uDisplayMode"), static_cast<int>(displayMode)); // which view to draw
+	glUniform1f(uniforms.eta, eta);                                   // fixed-step size
+	glUniform1i(uniforms.method, static_cast<int>(method));           // which tracer to use
+	glUniform1i(uniforms.scene, scene);                               // which function to render
+	glUniform1i(uniforms.displayMode, static_cast<int>(displayMode)); // which view to draw
 
 	// Bounding sphere for ray clipping (see sceneBounds)
 	glm::vec3 bound;
 	float radius;
 	sceneBounds(bound, radius);
 
-	if (scene >= 4)
+	if (scene >= FirstPolygonScene)
 	{
-		const std::vector<glm::vec3> &poly = polygons[scene - 4];
+		const std::vector<glm::vec3> &poly = polygons[scene - FirstPolygonScene];
 
 		// The polygon's corners, sent as an array of vec3 (up to 16, see uPoly in raytrace.frag)
-		glUniform3fv(glGetUniformLocation(raytrace_shader->id(), "uPoly"), (GLsizei)poly.size(), glm::value_ptr(poly[0]));
-		glUniform1i(glGetUniformLocation(raytrace_shader->id(), "uPolyCount"), (int)poly.size());
+		glUniform3fv(uniforms.poly, (GLsizei)poly.size(), glm::value_ptr(poly[0]));
+		glUniform1i(uniforms.polyCount, (int)poly.size());
 	}
 
-	glUniform3fv(glGetUniformLocation(raytrace_shader->id(), "uBound"), 1, glm::value_ptr(bound)); // bounding sphere center
-	glUniform1f(glGetUniformLocation(raytrace_shader->id(), "uRadius"), radius);                   // bounding sphere radius
+	glUniform3fv(uniforms.bound, 1, glm::value_ptr(bound)); // bounding sphere center
+	glUniform1f(uniforms.radius, radius);                   // bounding sphere radius
 
 	// Full-screen quad: 4 vertices as a triangle strip (2 triangles)
 	glBindVertexArray(quad_vao);
@@ -344,9 +389,9 @@ static void saveScreenshot()
 	glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
 
 	char filename[64];
-	snprintf(filename, sizeof(filename), "screenshot_s%d_m%d_eta%.5f_d%d.png", scene, method, eta, static_cast<int>(displayMode));
+	snprintf(filename, sizeof(filename), "screenshot_s%d_m%d_eta%.5f_d%d.png", scene, static_cast<int>(method), eta, static_cast<int>(displayMode));
 
-	// Flip to account for OpenGLs layout
+	// Flip to account for OpenGL's layout (rows start at the bottom)
 	stbi_flip_vertically_on_write(1);
 	stbi_write_png(filename, width, height, 3, pixels.data(), width * 3);
 
@@ -484,7 +529,7 @@ static void printStepStats()
 	camera.set_size(savedWidth, savedHeight);
 
 	const double hitPercent = stats.tracedPixels > 0 ? 100.0 * stats.hitPixels / stats.tracedPixels : 0.0;
-	printf("Scene %d | %s | eta %.5f\n", scene, methodNames[method], eta);
+	printf("Scene %d | %s | eta %.5f\n", scene, methodNames[static_cast<int>(method)], eta);
 	printf("  Steps: avg %.1f, avg on hits %.1f, p95 %.0f, max %.0f\n", stats.averageSteps, stats.averageHitSteps, stats.p95Steps, stats.maxSteps);
 	printf("  Hits: %ld of %ld traced pixels (%.1f%%)\n", stats.hitPixels, stats.tracedPixels, hitPercent);
 }
@@ -498,9 +543,9 @@ static std::vector<BenchConfig> makeBenchConfigs()
 	for (int s = 1; s <= 8; s++)
 	{
 		// Polygons use the wraparound-aware marcher
-		const int fixedMethod = (s >= 4) ? 2 : 1;
+		const Method fixedMethod = (s >= FirstPolygonScene) ? Method::FixedWrapped : Method::Fixed;
 
-		configs.push_back({ s, 0, 0.0f });
+		configs.push_back({ s, Method::Harnack, 0.0f });
 		for (const float e : etas) { configs.push_back({ s, fixedMethod, e }); }
 	}
 
@@ -528,7 +573,7 @@ static double measureMedianGpuMs()
 	return times[TimedFrames / 2];
 }
 
-// Renders every config offscreen with the default camera and writes one CSV row each
+// Renders every config offscreen with the benchmark camera and writes one CSV row each
 static bool runBenchmarks(const char *path)
 {
 	std::ofstream csv(path);
@@ -557,11 +602,11 @@ static bool runBenchmarks(const char *path)
 		const StepStats stats = measureSteps();
 		const double hitPercent = stats.tracedPixels > 0 ? 100.0 * stats.hitPixels / stats.tracedPixels : 0.0;
 
-		csv << config.scene << ',' << config.method << ',' << config.eta << ',' << gpuMs << ','
+		csv << config.scene << ',' << static_cast<int>(config.method) << ',' << config.eta << ',' << gpuMs << ','
 			<< stats.averageSteps << ',' << stats.averageHitSteps << ',' << stats.p95Steps << ','
 			<< stats.maxSteps << ',' << hitPercent << '\n';
 
-		printf("Scene %d, method %d, eta %g: %.3f ms, avg %.1f steps\n", config.scene, config.method, config.eta, gpuMs, stats.averageSteps);
+		printf("Scene %d, method %d, eta %g: %.3f ms, avg %.1f steps\n", config.scene, static_cast<int>(config.method), config.eta, gpuMs, stats.averageSteps);
 	}
 
 	printf("Wrote %s\n", path);
@@ -579,8 +624,7 @@ static void on_resize(GLFWwindow *window, int width, int height)
 static void on_key(GLFWwindow *window, int key, int scancode, int action, int mods)
 {
 	// React once per key press, not while the key is held
-	if (action != GLFW_PRESS)
-		return;
+	if (action != GLFW_PRESS) { return; }
 
 	switch (key)
 	{
@@ -597,13 +641,13 @@ static void on_key(GLFWwindow *window, int key, int scancode, int action, int mo
 		camera.set_type(camera.type() == Camera::ORTHOGRAPHIC ? Camera::PERSPECTIVE : Camera::ORTHOGRAPHIC);
 		repaint();
 		break;
-	case GLFW_KEY_M: // switch between Harnack tracing and fixed-step marching
-		method = (method + 1) % 3;
-		if (method == 0)
+	case GLFW_KEY_M: // cycle Harnack tracing, fixed-step marching and wrapped fixed-step marching
+		method = static_cast<Method>((static_cast<int>(method) + 1) % 3);
+		if (method == Method::Harnack)
 		{
 			printf("Harnack Tracing\n");
 		}
-		else if(method == 1)
+		else if (method == Method::Fixed)
 		{
 			printf("Original Fixed-step Marching\n");
 		}
@@ -626,7 +670,7 @@ static void on_key(GLFWwindow *window, int key, int scancode, int action, int mo
 		setBenchmarkCamera();
 		repaint();
 		break;
-	case GLFW_KEY_F12: // save  next frame as a PNG
+	case GLFW_KEY_F12: // save the next frame as a PNG
 		screenshotRequested = true;
 		repaint();
 		break;
@@ -695,8 +739,7 @@ static void on_key(GLFWwindow *window, int key, int scancode, int action, int mo
 // Ctrl + left-click starts panning; releasing the button stops it
 static void on_mouse_button(GLFWwindow *window, int button, int action, int mods)
 {
-	if (button != GLFW_MOUSE_BUTTON_1)
-		return;
+	if (button != GLFW_MOUSE_BUTTON_1) { return; }
 
 	if (action == GLFW_PRESS && (mods & GLFW_MOD_CONTROL))
 	{
@@ -729,10 +772,8 @@ static void on_mouse_motion(GLFWwindow *window, double xpos, double ypos)
 		// scene follows the mouse at the current zoom level
 		glm::vec2 delta = mouse_pos - pan_info.mouse_down_pos;
 		glm::vec2 local = delta / glm::vec2(-width, height);
-		if (camera.type() == Camera::ORTHOGRAPHIC)
-			local *= camera.orthographic_scale();
-		else
-			local *= camera.target_distance();
+		local *= (camera.type() == Camera::ORTHOGRAPHIC) ? camera.orthographic_scale() : camera.target_distance();
+
 		camera.set_target(pan_info.target + pan_info.right * local.x + pan_info.up * local.y);
 		repaint();
 	}
@@ -746,18 +787,12 @@ static void on_mouse_motion(GLFWwindow *window, double xpos, double ypos)
 // Scroll: zoom by moving the camera closer to / farther from the target
 static void on_scroll(GLFWwindow *window, double xoffset, double yoffset)
 {
-	if (!std::isnormal(yoffset))
-		return;
+	if (!std::isnormal(yoffset)) { return; }
 
 	// Scroll up zooms in, scroll down zooms out, by 12.5% per notch
-	float factor;
-	if (yoffset > 0.0)
-		factor = 1.0f / 1.125f;
-	else
-		factor = 1.125f;
+	const float factor = (yoffset > 0.0) ? 1.0f / 1.125f : 1.125f;
 
-	if (camera.type() == Camera::ORTHOGRAPHIC)
-		camera.set_orthographic_scale(camera.orthographic_scale() * factor);
+	if (camera.type() == Camera::ORTHOGRAPHIC) { camera.set_orthographic_scale(camera.orthographic_scale() * factor); }
 	camera.set_target_distance(camera.target_distance() * factor);
 
 	repaint();
