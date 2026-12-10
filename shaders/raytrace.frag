@@ -17,6 +17,7 @@ uniform int uMethod;       // Which tracer to use: one of METHOD_* below (M key)
 uniform int uScene;        // Scene to render: 1-3 spherical harmonics, 4-8 polygons (number keys)
 uniform vec3 uPoly[16];    // Corners of the current polygon (scenes 4-8), up to 16
 uniform int uPolyCount;    // How many corners of uPoly are used
+uniform vec3 uPolyCenter;  // Average corner of the current polygon (fan center for solidAngle)
 uniform vec3 uBound;       // Center of the bounding sphere rays are clipped to
 uniform float uRadius;     // Radius of the bounding sphere
 uniform int uDisplayMode;  // Which view to draw: one of DISPLAY_* below (N, H keys)
@@ -66,17 +67,11 @@ bool isPolygonScene()
 }
 
 // Signed solid angle of the polygon uPoly seen from x (paper Eq. 10)
-// The polygon is split into a fan of triangles (p_i, p_i+1, z) around the average corner z,
+// The polygon is split into a fan of triangles (p_i, p_i+1, z) around the average corner z (uPolyCenter),
 // and the triangles' solid angles are summed. The third vector is called d because c() is the Harnack bound
 float solidAngle(vec3 x)
 {
-    vec3 z = vec3(0.0); // Fan center: the average corner
-    for (int i = 0; i < uPolyCount; i++)
-    {
-        z += uPoly[i];
-    }
-
-    z /= float(uPolyCount);
+    vec3 z = uPolyCenter;
 
     float omega = 0.0;
     for (int i = 0; i < uPolyCount; i++)

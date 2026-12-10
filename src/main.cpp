@@ -85,6 +85,7 @@ struct UniformLocations
 	GLint displayMode;
 	GLint poly;
 	GLint polyCount;
+	GLint polyCenter;
 	GLint bound;
 	GLint radius;
 };
@@ -297,6 +298,7 @@ static void cacheUniformLocations()
 	uniforms.displayMode = glGetUniformLocation(id, "uDisplayMode");
 	uniforms.poly = glGetUniformLocation(id, "uPoly");
 	uniforms.polyCount = glGetUniformLocation(id, "uPolyCount");
+	uniforms.polyCenter = glGetUniformLocation(id, "uPolyCenter");
 	uniforms.bound = glGetUniformLocation(id, "uBound");
 	uniforms.radius = glGetUniformLocation(id, "uRadius");
 }
@@ -386,6 +388,7 @@ static void drawScene()
 		// The polygon's corners, sent as an array of vec3 (up to 16, see uPoly in raytrace.frag)
 		glUniform3fv(uniforms.poly, (GLsizei)poly.size(), glm::value_ptr(poly[0]));
 		glUniform1i(uniforms.polyCount, (int)poly.size());
+		glUniform3fv(uniforms.polyCenter, 1, glm::value_ptr(bound)); // fan center for solidAngle (the average corner, see sceneBounds)
 	}
 
 	glUniform3fv(uniforms.bound, 1, glm::value_ptr(bound)); // bounding sphere center
