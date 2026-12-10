@@ -41,13 +41,14 @@ const float PERIOD = 4.0 * PI;           // Solid angle repeats every 4pi (2pi *
 const float PHI = 2.0 * PI;              // Target level: the surface is where the solid angle is 2pi (mod 4pi)
 const float MIN_LENGTH = 1e-7;           // Solid angle gradient: avoid division by zero and singularities
 
+// Step cap for every method
+const int MAX_STEPS = 8192;
+
 // Harnack tracing
-const int MAX_ITERS = 8192;  // Step cap, same as MAX_MARCH_STEPS so both methods follow the same rules
 const float F_STAR = 0.0;    // Target level for scenes 1-3: render the surface f = F_STAR
 const float EPSILON = 0.001; // Stopping tolerance (about the distance to the surface), also used for wrapped hits
 
 // Fixed-step marching
-const int MAX_MARCH_STEPS = 8192;    // Smallest eta (0.00125) across the widest bounding sphere (~3.2) needs ~2550
 const int BISECTION_STEPS = 8;
 const int WRAPPED_BISECTION_STEPS = 16;
 const float ZERO_RESIDUAL = 1e-6;    // Wrapped: a sample this close to the target level is a candidate hit
@@ -206,7 +207,7 @@ float harnackTrace(vec3 origin, vec3 dir, float tMin, float tMax)
 {
     float t = tMin;
 
-    for (int i = 0; i < MAX_ITERS; i++)
+    for (int i = 0; i < MAX_STEPS; i++)
     {
         stepCount++;
         if (t > tMax) { break; } // Left the bounding sphere without hitting the surface
@@ -230,7 +231,7 @@ float harnackTraceAngle(vec3 origin, vec3 dir, float tMin, float tMax)
 {
     float t = tMin;
 
-    for (int i = 0; i < MAX_ITERS; i++)
+    for (int i = 0; i < MAX_STEPS; i++)
     {
         stepCount++;
         if (t > tMax) { break; } // Left the sphere without hitting the surface
@@ -298,7 +299,7 @@ float marchFixed(vec3 origin, vec3 dir, float tMin, float tMax)
     float t = tMin;
     float prev = band(f(origin + t * dir));
 
-    for (int i = 0; i < MAX_MARCH_STEPS; i++)
+    for (int i = 0; i < MAX_STEPS; i++)
     {
         stepCount++;
         t = t + uEta;
@@ -364,7 +365,7 @@ float marchFixedWrapped(vec3 origin, vec3 dir, float tMin, float tMax)
     float prev = wrappedResidual(f(origin + t * dir));
 
     // Advance along the ray using fixed step size
-    for (int i = 0; i < MAX_MARCH_STEPS; i++)
+    for (int i = 0; i < MAX_STEPS; i++)
     {
         stepCount++;
         float tBefore = t;
@@ -407,10 +408,10 @@ vec3 heatmapColor(float x)
     return mix(color3, color4, x - 3.0);
 }
 
-// Map steps to heatmap value (log scale, 0 = no steps, 1 = MAX_MARCH_STEPS)
+// Map steps to heatmap value (log scale, 0 = no steps, 1 = MAX_STEPS)
 float heatmapValue(float steps)
 {
-    return log(1.0 + steps) / log(1.0 + float(MAX_MARCH_STEPS));
+    return log(1.0 + steps) / log(1.0 + float(MAX_STEPS));
 }
 
 // Legend strip (ticks at 1, 10, 100 and 1000 steps)
