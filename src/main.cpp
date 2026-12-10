@@ -38,6 +38,19 @@ constexpr float MaxEta = 0.64f;
 
 constexpr int FirstPolygonScene = 4;
 
+// Printed when switching scenes (index by scene - 1)
+constexpr const char* SceneNames[] =
+{
+	"y(x^2 - z^2), three planes",
+	"Y_3^0, a plane and a cone",
+	"Y_4^0, two nested cones",
+	"nonplanar octagon",
+	"flat quad",
+	"bent quad",
+	"saddle quad",
+	"star"
+};
+
 // Which tracer to use (M key), sent as uMethod (values must match raytrace.frag)
 enum class Method
 {
@@ -47,6 +60,9 @@ enum class Method
 };
 
 static Method method = Method::Harnack;
+
+// Printed by the M and S keys (index by Method)
+constexpr const char* MethodNames[] = { "Harnack tracing", "Original fixed-step marching", "Wrapped fixed-step marching" };
 
 // Which view the shader draws, sent as uDisplayMode (values must match raytrace.frag)
 enum class DisplayMode
@@ -518,8 +534,6 @@ static StepStats measureSteps()
 // S key: step counts for the current scene, method, eta and camera, rendered offscreen at the benchmark size
 static void printStepStats()
 {
-	static const char *methodNames[] = { "Harnack", "Fixed-step", "Fixed-step (wrapped)" };
-
 	const int savedWidth = camera.width();
 	const int savedHeight = camera.height();
 
@@ -533,7 +547,7 @@ static void printStepStats()
 	camera.set_size(savedWidth, savedHeight);
 
 	const double hitPercent = stats.tracedPixels > 0 ? 100.0 * stats.hitPixels / stats.tracedPixels : 0.0;
-	printf("Scene %d | %s | eta %.5f\n", scene, methodNames[static_cast<int>(method)], eta);
+	printf("Scene %d | %s | eta %.5f\n", scene, MethodNames[static_cast<int>(method)], eta);
 	printf("  Steps: avg %.1f, avg on hits %.1f, p95 %.0f, max %.0f\n", stats.averageSteps, stats.averageHitSteps, stats.p95Steps, stats.maxSteps);
 	printf("  Hits: %ld of %ld traced pixels (%.1f%%)\n", stats.hitPixels, stats.tracedPixels, hitPercent);
 }
@@ -647,18 +661,7 @@ static void on_key(GLFWwindow *window, int key, int scancode, int action, int mo
 		break;
 	case GLFW_KEY_M: // cycle Harnack tracing, fixed-step marching and wrapped fixed-step marching
 		method = static_cast<Method>((static_cast<int>(method) + 1) % 3);
-		if (method == Method::Harnack)
-		{
-			printf("Harnack Tracing\n");
-		}
-		else if (method == Method::Fixed)
-		{
-			printf("Original Fixed-step Marching\n");
-		}
-		else
-		{
-			printf("Wrapped Fixed-step Marching\n");
-		}
+		printf("%s\n", MethodNames[static_cast<int>(method)]);
 		repaint();
 		break;
 	case GLFW_KEY_C: // toggle continuous rendering (vsync off, redraw every frame)
@@ -705,36 +708,16 @@ static void on_key(GLFWwindow *window, int key, int scancode, int action, int mo
 			repaint();
 		}
 		break;
-	case GLFW_KEY_1: // scene 1: y(x^2 - z^2), three planes
-		scene = 1;
-		repaint();
-		break;
-	case GLFW_KEY_2: // scene 2: Y_3^0, a plane and a cone
-		scene = 2;
-		repaint();
-		break;
-	case GLFW_KEY_3: // scene 3: Y_4^0, two nested cones
-		scene = 3;
-		repaint();
-		break;
-	case GLFW_KEY_4: // scene 4: nonplanar octagon
-		scene = 4;
-		repaint();
-		break;
-	case GLFW_KEY_5: // scene 5: flat quad
-		scene = 5;
-		repaint();
-		break;
-	case GLFW_KEY_6: // scene 6: bent quad
-		scene = 6;
-		repaint();
-		break;
-	case GLFW_KEY_7: // scene 7: saddle quad
-		scene = 7;
-		repaint();
-		break;
-	case GLFW_KEY_8: // scene 8: star
-		scene = 8;
+	case GLFW_KEY_1: // scenes 1-8 (see SceneNames)
+	case GLFW_KEY_2:
+	case GLFW_KEY_3:
+	case GLFW_KEY_4:
+	case GLFW_KEY_5:
+	case GLFW_KEY_6:
+	case GLFW_KEY_7:
+	case GLFW_KEY_8:
+		scene = key - GLFW_KEY_0;
+		printf("Scene %d: %s\n", scene, SceneNames[scene - 1]);
 		repaint();
 		break;
 	}
