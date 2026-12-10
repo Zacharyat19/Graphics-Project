@@ -36,7 +36,6 @@ const int DISPLAY_STEP_COUNT = 3;
 // Scenes
 const int FIRST_POLYGON_SCENE = 4;
 const float HARMONIC_BALL_RADIUS = 1.25; // Spherical harmonics: c() is valid inside the ball of this radius
-const float H = 0.001;                   // Small offset for finite-difference gradients (spherical harmonics)
 const float PI = 3.14159265;
 const float PERIOD = 4.0 * PI;           // Solid angle repeats every 4pi (2pi * omega, with omega = 2)
 const float PHI = 2.0 * PI;              // Target level: the surface is where the solid angle is 2pi (mod 4pi)
@@ -122,6 +121,7 @@ vec3 solidAngleGrad(vec3 x)
 // 2: Y_3^0 = z(2z^2 - 3x^2 - 3y^2). Level 0 is the plane z = 0 and a cone
 // 3: Y_4^0 = 35z^4 - 30z^2 r^2 + 3r^4. Level 0 is two nested cones
 // 4-8: Solid angle of the current polygon. The surface is its 2pi level set
+// Update gradF when changing a scene
 float f(vec3 x)
 {
     if (uScene == 1) { return x.x * x.x * x.y - x.y * x.z * x.z; }
@@ -135,17 +135,25 @@ float f(vec3 x)
     return solidAngle(x);
 }
 
-// Gradient of f, used for the Harnack stopping test and the shading normal
-// Polygons use the exact Biot-Savart gradient, the spherical harmonics use central differences
+// Exact gradient of f, used for the Harnack stopping test and the shading normal
+// Spherical harmonics: derivatives of the polynomials in f. Polygons: the Biot-Savart gradient
 vec3 gradF(vec3 x)
 {
-    if (isPolygonScene()) { return solidAngleGrad(x); } // Finite differences fail at the 4pi jumps
+    if (uScene == 1) { return vec3(2.0 * x.x * x.y, x.x * x.x - x.z * x.z, -2.0 * x.y * x.z); }
+    if (uScene == 2)
+    {
+        return vec3(-6.0 * x.x * x.z, -6.0 * x.y * x.z, 6.0 * x.z * x.z - 3.0 * x.x * x.x - 3.0 * x.y * x.y);
+    }
+    if (uScene == 3)
+    {
+        float r2 = dot(x, x); // r^2 = x^2 + y^2 + z^2
+        float z2 = x.z * x.z;
+        return vec3(12.0 * x.x * r2 - 60.0 * x.x * z2,
+                    12.0 * x.y * r2 - 60.0 * x.y * z2,
+                    80.0 * x.z * z2 - 48.0 * x.z * r2);
+    }
 
-    float dx = f(x + vec3(H, 0.0, 0.0)) - f(x - vec3(H, 0.0, 0.0));
-    float dy = f(x + vec3(0.0, H, 0.0)) - f(x - vec3(0.0, H, 0.0));
-    float dz = f(x + vec3(0.0, 0.0, H)) - f(x - vec3(0.0, 0.0, H));
-
-    return vec3(dx, dy, dz) / (2.0 * H);
+    return solidAngleGrad(x);
 }
 
 // Distance from x to the line segment from p to q (for R(x) on polygons)
