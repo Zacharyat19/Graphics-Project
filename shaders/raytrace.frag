@@ -70,21 +70,24 @@ bool isPolygonScene()
 // and the triangles' solid angles are summed. The third vector is called d because c() is the Harnack bound
 float solidAngle(vec3 x)
 {
-    vec3 z = uPolyCenter;
+    vec3 d = uPolyCenter - x;
+    float ld = length(d);
+
+    vec3 a = uPoly[0] - x;
+    float la = length(a);
 
     float omega = 0.0;
     for (int i = 0; i < uPolyCount; i++)
     {
-        vec3 a = uPoly[i] - x;
         vec3 b = uPoly[(i + 1) % uPolyCount] - x; // Next corner, wrapping to the first
-        vec3 d = z - x;
-
-        float la = length(a);
         float lb = length(b);
-        float ld = length(d);
 
         // Two-argument atan is atan2 (keeps the angle's quadrant)
         omega += 2.0 * atan(dot(a, cross(b, d)), la * lb * ld + dot(a, b) * ld + dot(b, d) * la + dot(a, d) * lb);
+
+        // This b is nexts a
+        a = b;
+        la = lb;
     }
 
     return omega;
