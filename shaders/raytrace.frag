@@ -203,6 +203,16 @@ float harnackStep(float fx, float level, float radius)
     return 0.5 * radius * abs(a + 2.0 - sqrt(a * a + 8.0 * a));
 }
 
+// Stopping test: levelDistance / |gradF| estimates the distance to the surface (if it's under EPSILON)
+// Harnack also bounds the gradient, |gradF| <= 3 (f - c) / R, so gradF is only computed when a hit is possible
+// Only used for the polygons (gradF loops over every edge). On scenes 1-3 the exact gradient is cheaper than this check
+bool isHit(vec3 x, float fx, float levelDistance, float radius)
+{
+    if (levelDistance > EPSILON * 3.0 * (fx - c()) / radius) { return false; }
+
+    return levelDistance <= EPSILON * length(gradF(x));
+}
+
 // Harnack tracing (paper Algorithm 1)
 // Steps by the largest distance that is guaranteed not to cross the level set f = F_STAR, so it never skips the surface
 // Returns the hit distance t, or -1.0 if the ray misses
@@ -254,7 +264,7 @@ float harnackTraceAngle(vec3 origin, vec3 dir, float tMin, float tMax)
         float fPlus = PERIOD * ceil(k) + PHI;
 
         // Hit: close enough to either level
-        if (min(fx - fMinus, fPlus - fx) <= EPSILON * length(gradF(x))) { return t; }
+        if (isHit(x, fx, min(fx - fMinus, fPlus - fx), radius)) { return t; }
 
         // Safe step toward each level, and take the smaller
         t = t + min(harnackStep(fx, fMinus, radius), harnackStep(fx, fPlus, radius));
