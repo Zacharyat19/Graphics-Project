@@ -5,6 +5,7 @@
 #include "shader.h"
 
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
@@ -14,6 +15,8 @@
 #include <cstring>
 #include <fstream>
 #include <vector>
+
+#include "stb_image_write.h"
 
 constexpr const char* WindowTitle = "Ray Tracing Harmonic Functions";
 
@@ -43,6 +46,9 @@ static DisplayMode displayMode = DisplayMode::Shaded;
 
 // C key (redraw every frame with vsync off, GPU time in the title)
 static bool continuousRender = false;
+
+// F12 key (save the next frame as a PNG)
+static bool screenshotRequested = false;
 
 // GPU time (ms) avg over last half second
 static GLuint timerQuery = 0;
@@ -236,6 +242,55 @@ static void repaint()
 	needs_repaint = true;
 }
 
+// Bounding sphere for ray clipping: the unit ball for the spherical harmonics
+// (scenes 1-3), or a sphere around the current polygon's corners (scenes 4-8).
+static void sceneBounds(glm::vec3 &center, float &radius)
+{
+	center = glm::vec3(0.0f);
+	radius = 1.0f;
+	if (scene < 4) { return; }
+
+	const std::vector<glm::vec3> &poly = polygons[scene - 4];
+
+	// Center: the average of the corners
+	for (const auto &p : poly)
+	{
+		center += p;
+	}
+
+	center /= (float)poly.size();
+
+	// Radius: the farthest corner from the center, plus padding. The spanning
+	// surface stays inside the corners' convex hull, so it fits in this sphere.
+	radius = 0.0f;
+	for (const auto &p : poly)
+	{
+		float d = glm::length(p - center);
+		if (d > radius)
+		{
+			radius = d;
+		}
+	}
+
+	radius += 0.05f;
+}
+
+// For the B key and benchmarks (oblique view that fits the current scenes bounding sphere)
+static void setBenchmarkCamera()
+{
+	glm::vec3 center;
+	float radius;
+	sceneBounds(center, radius);
+
+	// Distance where the sphere fits the 54 degree vertical field of view (see Camera::validate)
+	const float distance = 1.1f * radius / std::sin(glm::radians(27.0f));
+
+	camera.reset();
+	camera.set_target(center);
+	camera.set_target_distance(distance);
+	camera.set_orientation(glm::angleAxis(glm::radians(30.0f), glm::vec3(0.0f, 1.0f, 0.0f)) * glm::angleAxis(glm::radians(-35.0f), glm::vec3(1.0f, 0.0f, 0.0f)));
+}
+
 // Sets all uniforms and draws the full-screen quad to the bound framebuffer,
 // so the fragment shader runs once per pixel
 static void drawScene()
@@ -254,36 +309,14 @@ static void drawScene()
 	glUniform1i(glGetUniformLocation(raytrace_shader->id(), "uScene"), scene);   // which function to render
 	glUniform1i(glGetUniformLocation(raytrace_shader->id(), "uDisplayMode"), static_cast<int>(displayMode)); // which view to draw
 
-	// Bounding sphere for ray clipping: the unit ball for the spherical harmonics
-	// (scenes 1-3), or a sphere around the current polygon's corners (scenes 4-8).
-	glm::vec3 bound(0.0f);
-	float radius = 1.0f;
+	// Bounding sphere for ray clipping (see sceneBounds)
+	glm::vec3 bound;
+	float radius;
+	sceneBounds(bound, radius);
+
 	if (scene >= 4)
 	{
 		const std::vector<glm::vec3> &poly = polygons[scene - 4];
-
-		// Center: the average of the corners
-		bound = glm::vec3(0.0f);
-		for (const auto &p : poly)
-		{
-			bound += p;
-		}
-
-		bound /= (float)poly.size();
-
-		// Radius: the farthest corner from the center, plus padding. The spanning
-		// surface stays inside the corners' convex hull, so it fits in this sphere.
-		radius = 0.0f;
-		for (const auto &p : poly)
-		{
-			float d = glm::length(p - bound);
-			if(d > radius)
-			{
-				radius = d;
-			}
-		}
-
-		radius += 0.05f;
 
 		// The polygon's corners, sent as an array of vec3 (up to 16, see uPoly in raytrace.frag)
 		glUniform3fv(glGetUniformLocation(raytrace_shader->id(), "uPoly"), (GLsizei)poly.size(), glm::value_ptr(poly[0]));
@@ -297,6 +330,27 @@ static void drawScene()
 	glBindVertexArray(quad_vao);
 	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 	raytrace_shader->done();
+}
+
+// Saves the back buffer as a PNG named by (scene, method, eta, and display mode)
+static void saveScreenshot()
+{
+	const int width = camera.width();
+	const int height = camera.height();
+
+	std::vector<unsigned char> pixels(width * height * 3);
+
+	glPixelStorei(GL_PACK_ALIGNMENT, 1);
+	glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+
+	char filename[64];
+	snprintf(filename, sizeof(filename), "screenshot_s%d_m%d_eta%.5f_d%d.png", scene, method, eta, static_cast<int>(displayMode));
+
+	// Flip to account for OpenGLs layout
+	stbi_flip_vertically_on_write(1);
+	stbi_write_png(filename, width, height, 3, pixels.data(), width * 3);
+
+	printf("Saved %s\n", filename);
 }
 
 // Draws one frame to the window
@@ -329,6 +383,12 @@ static void display()
 		gpuTimeSum = 0.0;
 		gpuFrames = 0;
 		lastTitleUpdate = now;
+	}
+
+	if (screenshotRequested)
+	{
+		saveScreenshot();
+		screenshotRequested = false;
 	}
 
 	glfwSwapBuffers(window);
@@ -491,6 +551,8 @@ static bool runBenchmarks(const char *path)
 		method = config.method;
 		eta = config.eta;
 
+		setBenchmarkCamera();
+
 		const double gpuMs = measureMedianGpuMs();
 		const StepStats stats = measureSteps();
 		const double hitPercent = stats.tracedPixels > 0 ? 100.0 * stats.hitPixels / stats.tracedPixels : 0.0;
@@ -558,6 +620,14 @@ static void on_key(GLFWwindow *window, int key, int scancode, int action, int mo
 		gpuFrames = 0;
 		if (!continuousRender) { glfwSetWindowTitle(window, WindowTitle); }
 		printf("Continuous rendering: %s\n", continuousRender ? "ON" : "OFF");
+		repaint();
+		break;
+	case GLFW_KEY_B: // benchmark camera for the current scene
+		setBenchmarkCamera();
+		repaint();
+		break;
+	case GLFW_KEY_F12: // save  next frame as a PNG
+		screenshotRequested = true;
 		repaint();
 		break;
 	case GLFW_KEY_S: // print step-count stats for the current view

@@ -20,6 +20,7 @@ add_executable(learnply2
 	${SRC}/camera.cpp ${SRC}/camera.h
 	${SRC}/main.cpp
 	${SRC}/shader.cpp ${SRC}/shader.h
+	${SRC}/stb_image_write.cpp
 
 	glad/src/gl.c
 )
@@ -33,4 +34,4 @@ set(RESOURCES
 AddResources(learnply2 ${CMAKE_CURRENT_SOURCE_DIR} ${RESOURCES})
 
 target_link_libraries(learnply2 glfw glm OpenGL::GL)
-target_include_directories(learnply2 PRIVATE glad/include)
+target_include_directories(learnply2 PRIVATE glad/include stb)
