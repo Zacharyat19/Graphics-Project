@@ -46,7 +46,7 @@ const int MAX_STEPS = 8192;
 
 // Harnack tracing
 const float F_STAR = 0.0;    // Target level for scenes 1-3: render the surface f = F_STAR
-const float EPSILON = 0.001; // Stopping tolerance (about the distance to the surface), also used for wrapped hits
+const float EPSILON = 0.001; // Stopping tolerance (about the distance to the surface or wire), also used for wrapped hits
 
 // Fixed-step marching
 const int BISECTION_STEPS = 8;
@@ -229,6 +229,7 @@ float harnackTrace(vec3 origin, vec3 dir, float tMin, float tMax)
 
 // Harnack tracing for angle-valued functions (paper Algorithm 2)
 // The surface is every level PHI + k * PERIOD, so each step stays safe from both the nearest level below f and the nearest level above it
+// A ray that reaches the polygon (the wire) is a hit since every level set meets there
 // Returns the hit distance t, or -1.0 if the ray misses
 float harnackTraceAngle(vec3 origin, vec3 dir, float tMin, float tMax)
 {
@@ -240,6 +241,11 @@ float harnackTraceAngle(vec3 origin, vec3 dir, float tMin, float tMax)
         if (t > tMax) { break; } // Left the sphere without hitting the surface
 
         vec3 x = origin + t * dir;
+        float radius = R(x);
+
+        // Reached the wire (every level set meets here)
+        if (radius < EPSILON) { return t; }
+
         float fx = f(x);
 
         // The nearest target levels below and above f
@@ -251,7 +257,6 @@ float harnackTraceAngle(vec3 origin, vec3 dir, float tMin, float tMax)
         if (min(fx - fMinus, fPlus - fx) <= EPSILON * length(gradF(x))) { return t; }
 
         // Safe step toward each level, and take the smaller
-        float radius = R(x);
         t = t + min(harnackStep(fx, fMinus, radius), harnackStep(fx, fPlus, radius));
     }
 
