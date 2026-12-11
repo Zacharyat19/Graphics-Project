@@ -22,6 +22,10 @@ uniform vec3 uBound;       // Center of the bounding sphere rays are clipped to
 uniform float uRadius;     // Radius of the bounding sphere
 uniform int uDisplayMode;  // Which view to draw: one of DISPLAY_* below (N, H keys)
 
+// Edges of the current polygon for R(x), precomputed in main.cpp
+uniform vec3 uPolyEdge[16];             // uPoly[i + 1] - uPoly[i], wrapping to the first corner
+uniform float uPolyEdgeInvLengthSq[16]; // 1 / |uPolyEdge[i]|^2
+
 // Tracers selected by uMethod (values must match Method in main.cpp)
 const int METHOD_HARNACK = 0;
 const int METHOD_FIXED = 1;         // Original fixed-step marching
@@ -159,11 +163,11 @@ vec3 gradF(vec3 x)
     return solidAngleGrad(x);
 }
 
-// Distance from x to the line segment from p to q (for R(x) on polygons)
-float segmentDistance(vec3 x, vec3 p, vec3 q)
+// Distance from x to the line segment from p along e (for R(x) on polygons)
+// invLengthSq is 1 / |e|^2, precomputed in main.cpp like e
+float segmentDistance(vec3 x, vec3 p, vec3 e, float invLengthSq)
 {
-    vec3 e = q - p;
-    float s = clamp(dot(x - p, e) / dot(e, e), 0.0, 1.0); // Closest point's position along the segment, 0 to 1
+    float s = clamp(dot(x - p, e) * invLengthSq, 0.0, 1.0); // Closest point's position along the segment, 0 to 1
     return length(x - (p + s * e));
 }
 
@@ -175,10 +179,10 @@ float R(vec3 x)
 {
     if (isPolygonScene())
     {
-        float dist = segmentDistance(x, uPoly[0], uPoly[1]);
+        float dist = segmentDistance(x, uPoly[0], uPolyEdge[0], uPolyEdgeInvLengthSq[0]);
         for (int i = 1; i < uPolyCount; i++)
         {
-            dist = min(dist, segmentDistance(x, uPoly[i], uPoly[(i + 1) % uPolyCount]));
+            dist = min(dist, segmentDistance(x, uPoly[i], uPolyEdge[i], uPolyEdgeInvLengthSq[i]));
         }
 
         return dist;
