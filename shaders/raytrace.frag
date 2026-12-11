@@ -89,7 +89,7 @@ float solidAngle(vec3 x)
         // Two-argument atan is atan2 (keeps the angle's quadrant)
         omega += 2.0 * atan(dot(a, cross(b, d)), la * lb * ld + dot(a, b) * ld + dot(b, d) * la + dot(a, d) * lb);
 
-        // This b is nexts a
+        // This b is the next triangle's a
         a = b;
         la = lb;
     }
@@ -97,8 +97,8 @@ float solidAngle(vec3 x)
     return omega;
 }
 
-// Solid angle modulo 4pi in (-2pi, 2pi] with one atan2 instead of one per triangle (folllowing the authors implementation)
-// Each triangles atan2 arguments are multiplied together as complex numbers (which adds their angles)
+// Solid angle modulo 4pi in (-2pi, 2pi] with one atan2 instead of one per triangle (following the authors' implementation)
+// Each triangle's atan2 arguments are multiplied together as complex numbers (which adds their angles)
 float solidAngleMod(vec3 x)
 {
     vec3 d = uPolyCenter - x;
@@ -120,7 +120,7 @@ float solidAngleMod(vec3 x)
         product = vec2(product.x * z.x - product.y * z.y, product.x * z.y + product.y * z.x);
         product *= inversesqrt(dot(product, product));
 
-        // This b is nexts a
+        // This b is the next triangle's a
         a = b;
         la = lb;
     }
