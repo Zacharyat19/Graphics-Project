@@ -17,9 +17,14 @@ uniform int uMethod;       // Which tracer to use: one of METHOD_* below (M key)
 uniform int uScene;        // Scene to render: 1-3 spherical harmonics, 4-8 polygons (number keys)
 uniform vec3 uPoly[16];    // Corners of the current polygon (scenes 4-8), up to 16
 uniform int uPolyCount;    // How many corners of uPoly are used
+uniform vec3 uPolyCenter;  // Average corner of the current polygon (fan center for solidAngle)
 uniform vec3 uBound;       // Center of the bounding sphere rays are clipped to
 uniform float uRadius;     // Radius of the bounding sphere
 uniform int uDisplayMode;  // Which view to draw: one of DISPLAY_* below (N, H keys)
+
+// Edges of the current polygon for R(x), precomputed in main.cpp
+uniform vec3 uPolyEdge[16];             // uPoly[i + 1] - uPoly[i], wrapping to the first corner
+uniform float uPolyEdgeInvLengthSq[16]; // 1 / |uPolyEdge[i]|^2
 
 // Tracers selected by uMethod (values must match Method in main.cpp)
 const int METHOD_HARNACK = 0;
@@ -35,7 +40,6 @@ const int DISPLAY_STEP_COUNT = 3;
 // Scenes
 const int FIRST_POLYGON_SCENE = 4;
 const float HARMONIC_BALL_RADIUS = 1.25; // Spherical harmonics: c() is valid inside the ball of this radius
-const float H = 0.001;                   // Small offset for finite-difference gradients (spherical harmonics)
 const float PI = 3.14159265;
 const float PERIOD = 4.0 * PI;           // Solid angle repeats every 4pi (2pi * omega, with omega = 2)
 const float PHI = 2.0 * PI;              // Target level: the surface is where the solid angle is 2pi (mod 4pi)
@@ -46,7 +50,7 @@ const int MAX_STEPS = 8192;
 
 // Harnack tracing
 const float F_STAR = 0.0;    // Target level for scenes 1-3: render the surface f = F_STAR
-const float EPSILON = 0.001; // Stopping tolerance (about the distance to the surface), also used for wrapped hits
+const float EPSILON = 0.001; // Stopping tolerance (about the distance to the surface or wire), also used for wrapped hits
 
 // Fixed-step marching
 const int BISECTION_STEPS = 8;
@@ -66,34 +70,62 @@ bool isPolygonScene()
 }
 
 // Signed solid angle of the polygon uPoly seen from x (paper Eq. 10)
-// The polygon is split into a fan of triangles (p_i, p_i+1, z) around the average corner z,
+// The polygon is split into a fan of triangles (p_i, p_i+1, z) around the average corner z (uPolyCenter),
 // and the triangles' solid angles are summed. The third vector is called d because c() is the Harnack bound
 float solidAngle(vec3 x)
 {
-    vec3 z = vec3(0.0); // Fan center: the average corner
-    for (int i = 0; i < uPolyCount; i++)
-    {
-        z += uPoly[i];
-    }
+    vec3 d = uPolyCenter - x;
+    float ld = length(d);
 
-    z /= float(uPolyCount);
+    vec3 a = uPoly[0] - x;
+    float la = length(a);
 
     float omega = 0.0;
     for (int i = 0; i < uPolyCount; i++)
     {
-        vec3 a = uPoly[i] - x;
         vec3 b = uPoly[(i + 1) % uPolyCount] - x; // Next corner, wrapping to the first
-        vec3 d = z - x;
-
-        float la = length(a);
         float lb = length(b);
-        float ld = length(d);
 
         // Two-argument atan is atan2 (keeps the angle's quadrant)
         omega += 2.0 * atan(dot(a, cross(b, d)), la * lb * ld + dot(a, b) * ld + dot(b, d) * la + dot(a, d) * lb);
+
+        // This b is nexts a
+        a = b;
+        la = lb;
     }
 
     return omega;
+}
+
+// Solid angle modulo 4pi in (-2pi, 2pi] with one atan2 instead of one per triangle (folllowing the authors implementation)
+// Each triangles atan2 arguments are multiplied together as complex numbers (which adds their angles)
+float solidAngleMod(vec3 x)
+{
+    vec3 d = uPolyCenter - x;
+    float ld = length(d);
+
+    vec3 a = uPoly[0] - x;
+    float la = length(a);
+
+    // x is real, y is imaginary
+    vec2 product = vec2(1.0, 0.0);
+
+    for (int i = 0; i < uPolyCount; i++)
+    {
+        vec3 b = uPoly[(i + 1) % uPolyCount] - x; // Next corner, wrapping to the first
+        float lb = length(b);
+
+        // Prevent overflow/underflow by normalizing after each multiplication
+        vec2 z = vec2(la * lb * ld + dot(a, b) * ld + dot(b, d) * la + dot(a, d) * lb, dot(a, cross(b, d)));
+        product = vec2(product.x * z.x - product.y * z.y, product.x * z.y + product.y * z.x);
+        product *= inversesqrt(dot(product, product));
+
+        // This b is nexts a
+        a = b;
+        la = lb;
+    }
+
+    return 2.0 * atan(product.y, product.x);
 }
 
 // Gradient of the solid angle (paper Eq. 11, Biot-Savart)
@@ -127,6 +159,7 @@ vec3 solidAngleGrad(vec3 x)
 // 2: Y_3^0 = z(2z^2 - 3x^2 - 3y^2). Level 0 is the plane z = 0 and a cone
 // 3: Y_4^0 = 35z^4 - 30z^2 r^2 + 3r^4. Level 0 is two nested cones
 // 4-8: Solid angle of the current polygon. The surface is its 2pi level set
+// Update gradF when changing a scene
 float f(vec3 x)
 {
     if (uScene == 1) { return x.x * x.x * x.y - x.y * x.z * x.z; }
@@ -140,24 +173,32 @@ float f(vec3 x)
     return solidAngle(x);
 }
 
-// Gradient of f, used for the Harnack stopping test and the shading normal
-// Polygons use the exact Biot-Savart gradient, the spherical harmonics use central differences
+// Exact gradient of f, used for the Harnack stopping test and the shading normal
+// Spherical harmonics: derivatives of the polynomials in f. Polygons: the Biot-Savart gradient
 vec3 gradF(vec3 x)
 {
-    if (isPolygonScene()) { return solidAngleGrad(x); } // Finite differences fail at the 4pi jumps
+    if (uScene == 1) { return vec3(2.0 * x.x * x.y, x.x * x.x - x.z * x.z, -2.0 * x.y * x.z); }
+    if (uScene == 2)
+    {
+        return vec3(-6.0 * x.x * x.z, -6.0 * x.y * x.z, 6.0 * x.z * x.z - 3.0 * x.x * x.x - 3.0 * x.y * x.y);
+    }
+    if (uScene == 3)
+    {
+        float r2 = dot(x, x); // r^2 = x^2 + y^2 + z^2
+        float z2 = x.z * x.z;
+        return vec3(12.0 * x.x * r2 - 60.0 * x.x * z2,
+                    12.0 * x.y * r2 - 60.0 * x.y * z2,
+                    80.0 * x.z * z2 - 48.0 * x.z * r2);
+    }
 
-    float dx = f(x + vec3(H, 0.0, 0.0)) - f(x - vec3(H, 0.0, 0.0));
-    float dy = f(x + vec3(0.0, H, 0.0)) - f(x - vec3(0.0, H, 0.0));
-    float dz = f(x + vec3(0.0, 0.0, H)) - f(x - vec3(0.0, 0.0, H));
-
-    return vec3(dx, dy, dz) / (2.0 * H);
+    return solidAngleGrad(x);
 }
 
-// Distance from x to the line segment from p to q (for R(x) on polygons)
-float segmentDistance(vec3 x, vec3 p, vec3 q)
+// Distance from x to the line segment from p along e (for R(x) on polygons)
+// invLengthSq is 1 / |e|^2, precomputed in main.cpp like e
+float segmentDistance(vec3 x, vec3 p, vec3 e, float invLengthSq)
 {
-    vec3 e = q - p;
-    float s = clamp(dot(x - p, e) / dot(e, e), 0.0, 1.0); // Closest point's position along the segment, 0 to 1
+    float s = clamp(dot(x - p, e) * invLengthSq, 0.0, 1.0); // Closest point's position along the segment, 0 to 1
     return length(x - (p + s * e));
 }
 
@@ -169,10 +210,10 @@ float R(vec3 x)
 {
     if (isPolygonScene())
     {
-        float dist = segmentDistance(x, uPoly[0], uPoly[1]);
+        float dist = segmentDistance(x, uPoly[0], uPolyEdge[0], uPolyEdgeInvLengthSq[0]);
         for (int i = 1; i < uPolyCount; i++)
         {
-            dist = min(dist, segmentDistance(x, uPoly[i], uPoly[(i + 1) % uPolyCount]));
+            dist = min(dist, segmentDistance(x, uPoly[i], uPolyEdge[i], uPolyEdgeInvLengthSq[i]));
         }
 
         return dist;
@@ -198,6 +239,16 @@ float harnackStep(float fx, float level, float radius)
 {
     float a = (fx - c()) / (level - c());
     return 0.5 * radius * abs(a + 2.0 - sqrt(a * a + 8.0 * a));
+}
+
+// Stopping test: levelDistance / |gradF| estimates the distance to the surface (if it's under EPSILON)
+// Harnack also bounds the gradient, |gradF| <= 3 (f - c) / R, so gradF is only computed when a hit is possible
+// Only used for the polygons (gradF loops over every edge). On scenes 1-3 the exact gradient is cheaper than this check
+bool isHit(vec3 x, float fx, float levelDistance, float radius)
+{
+    if (levelDistance > EPSILON * 3.0 * (fx - c()) / radius) { return false; }
+
+    return levelDistance <= EPSILON * length(gradF(x));
 }
 
 // Harnack tracing (paper Algorithm 1)
@@ -226,6 +277,7 @@ float harnackTrace(vec3 origin, vec3 dir, float tMin, float tMax)
 
 // Harnack tracing for angle-valued functions (paper Algorithm 2)
 // The surface is every level PHI + k * PERIOD, so each step stays safe from both the nearest level below f and the nearest level above it
+// A ray that reaches the polygon (the wire) is a hit since every level set meets there
 // Returns the hit distance t, or -1.0 if the ray misses
 float harnackTraceAngle(vec3 origin, vec3 dir, float tMin, float tMax)
 {
@@ -237,7 +289,12 @@ float harnackTraceAngle(vec3 origin, vec3 dir, float tMin, float tMax)
         if (t > tMax) { break; } // Left the sphere without hitting the surface
 
         vec3 x = origin + t * dir;
-        float fx = f(x);
+        float radius = R(x);
+
+        // Reached the wire (every level set meets here)
+        if (radius < EPSILON) { return t; }
+
+        float fx = solidAngleMod(x);
 
         // The nearest target levels below and above f
         float k = (fx - PHI) / PERIOD;
@@ -245,10 +302,9 @@ float harnackTraceAngle(vec3 origin, vec3 dir, float tMin, float tMax)
         float fPlus = PERIOD * ceil(k) + PHI;
 
         // Hit: close enough to either level
-        if (min(fx - fMinus, fPlus - fx) <= EPSILON * length(gradF(x))) { return t; }
+        if (isHit(x, fx, min(fx - fMinus, fPlus - fx), radius)) { return t; }
 
         // Safe step toward each level, and take the smaller
-        float radius = R(x);
         t = t + min(harnackStep(fx, fMinus, radius), harnackStep(fx, fPlus, radius));
     }
 

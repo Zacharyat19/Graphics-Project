@@ -85,6 +85,9 @@ struct UniformLocations
 	GLint displayMode;
 	GLint poly;
 	GLint polyCount;
+	GLint polyCenter;
+	GLint polyEdge;
+	GLint polyEdgeInvLengthSq;
 	GLint bound;
 	GLint radius;
 };
@@ -297,6 +300,9 @@ static void cacheUniformLocations()
 	uniforms.displayMode = glGetUniformLocation(id, "uDisplayMode");
 	uniforms.poly = glGetUniformLocation(id, "uPoly");
 	uniforms.polyCount = glGetUniformLocation(id, "uPolyCount");
+	uniforms.polyCenter = glGetUniformLocation(id, "uPolyCenter");
+	uniforms.polyEdge = glGetUniformLocation(id, "uPolyEdge");
+	uniforms.polyEdgeInvLengthSq = glGetUniformLocation(id, "uPolyEdgeInvLengthSq");
 	uniforms.bound = glGetUniformLocation(id, "uBound");
 	uniforms.radius = glGetUniformLocation(id, "uRadius");
 }
@@ -386,6 +392,20 @@ static void drawScene()
 		// The polygon's corners, sent as an array of vec3 (up to 16, see uPoly in raytrace.frag)
 		glUniform3fv(uniforms.poly, (GLsizei)poly.size(), glm::value_ptr(poly[0]));
 		glUniform1i(uniforms.polyCount, (int)poly.size());
+		glUniform3fv(uniforms.polyCenter, 1, glm::value_ptr(bound)); // fan center for solidAngle (the average corner, see sceneBounds)
+
+		// Precompute polygon edges and 1 / |edge|^2 for R(x)
+		std::vector<glm::vec3> edges(poly.size());
+		std::vector<float> edgeInvLengthSq(poly.size());
+
+		for (size_t i = 0; i < poly.size(); i++)
+		{
+			edges[i] = poly[(i + 1) % poly.size()] - poly[i];
+			edgeInvLengthSq[i] = 1.0f / glm::dot(edges[i], edges[i]);
+		}
+
+		glUniform3fv(uniforms.polyEdge, (GLsizei)edges.size(), glm::value_ptr(edges[0]));
+		glUniform1fv(uniforms.polyEdgeInvLengthSq, (GLsizei)edgeInvLengthSq.size(), edgeInvLengthSq.data());
 	}
 
 	glUniform3fv(uniforms.bound, 1, glm::value_ptr(bound)); // bounding sphere center
