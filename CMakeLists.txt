@@ -11,6 +11,7 @@ find_package(OpenGL REQUIRED)
 
 set(GLFW_BUILD_DOCS OFF)
 set(GLFW_INSTALL OFF)
+set(GLFW_USE_HYBRID_HPG ON)
 add_subdirectory(glfw-3.5.1)
 
 add_subdirectory(glm)
