@@ -104,6 +104,8 @@ In Visual Studio, right-click `learnply2`, choose **Set as Startup Project**, th
 
 To benchmark, run `./learnply2 --benchmark [file]`. It renders every scene with Harnack tracing and fixed-step marching (eta 0.04, 0.01, 0.0025) offscreen at 1280x720 with the benchmark camera (B key), writes one row per run to a CSV (default `benchmarks.csv`), and exits without opening a window. Columns: median GPU time over 50 draws, average steps (all traced pixels and hits only), 95th percentile and max steps, and hit percentage.
 
+To save screenshots of the same runs, run `./learnply2 --screenshots [dir]`. It also adds the original fixed-step marcher on scenes 4-8 (to show its false surfaces), and renders each run in the shaded, normals, and heatmap views from the benchmark camera at 1280x720 and saves them as PNGs with the F12 naming in `dir` (default: working directory), which must already exist.
+
 The program needs OpenGL 3.3 or newer. It opens a window showing scene 1, ray traced with Harnack tracing. Shader compile errors are printed in the terminal at startup.
 
 ### Controls
@@ -122,5 +124,5 @@ The program needs OpenGL 3.3 or newer. It opens a window showing scene 1, ray tr
 - **P:** switch between perspective and orthographic
 - **R:** reset the camera
 - **B:** benchmark camera: an oblique view that fits the current scene (the default camera sees the plane `y = 0` edge-on)
-- **F12:** save the next frame as a PNG (`shot_s<scene>_m<method>_eta<eta>_d<display mode>.png` in the working directory)
+- **F12:** save the next frame as a PNG (`screenshot_s<scene>_m<method>_eta<eta>_d<display mode>.png` in the working directory)
 - **Esc:** quit

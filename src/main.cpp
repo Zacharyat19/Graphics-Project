@@ -170,6 +170,7 @@ static void cacheUniformLocations();
 static void initBenchTarget();
 static void display();
 static bool runBenchmarks(const char *path);
+static void saveBenchmarkScreenshots(const char *dir);
 static void cleanup();
 
 static void on_resize(GLFWwindow *window, int width, int height);
@@ -216,6 +217,14 @@ int main(int argc, char **argv)
 		const bool ok = runBenchmarks(argc > 2 ? argv[2] : "benchmarks.csv");
 		cleanup();
 		return ok ? 0 : 1;
+	}
+
+	// --screenshots [dir] (save every benchmark config in the shaded, normals and heatmap views (default working directory) and exit)
+	if (argc > 1 && strcmp(argv[1], "--screenshots") == 0)
+	{
+		saveBenchmarkScreenshots(argc > 2 ? argv[2] : ".");
+		cleanup();
+		return 0;
 	}
 
 	glfwShowWindow(window);
@@ -417,8 +426,8 @@ static void drawScene()
 	raytrace_shader->done();
 }
 
-// Saves the back buffer as a PNG named by (scene, method, eta, and display mode)
-static void saveScreenshot()
+// Saves the bound framebuffer as a PNG in dir, named by (scene, method, eta, and display mode)
+static bool saveScreenshot(const char *dir)
 {
 	const int width = camera.width();
 	const int height = camera.height();
@@ -428,14 +437,19 @@ static void saveScreenshot()
 	glPixelStorei(GL_PACK_ALIGNMENT, 1);
 	glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
 
-	char filename[64];
-	snprintf(filename, sizeof(filename), "screenshot_s%d_m%d_eta%.5f_d%d.png", scene, static_cast<int>(method), eta, static_cast<int>(displayMode));
+	char filename[256];
+	snprintf(filename, sizeof(filename), "%s/screenshot_s%d_m%d_eta%.5f_d%d.png", dir, scene, static_cast<int>(method), eta, static_cast<int>(displayMode));
 
 	// Flip to account for OpenGL's layout (rows start at the bottom)
 	stbi_flip_vertically_on_write(1);
-	stbi_write_png(filename, width, height, 3, pixels.data(), width * 3);
+	if (!stbi_write_png(filename, width, height, 3, pixels.data(), width * 3))
+	{
+		printf("Couldn't save %s (does the folder exist?)\n", filename);
+		return false;
+	}
 
 	printf("Saved %s\n", filename);
+	return true;
 }
 
 // Draws one frame to the window
@@ -472,7 +486,7 @@ static void display()
 
 	if (screenshotRequested)
 	{
-		saveScreenshot();
+		saveScreenshot(".");
 		screenshotRequested = false;
 	}
 
@@ -649,6 +663,41 @@ static bool runBenchmarks(const char *path)
 
 	printf("Wrote %s\n", path);
 	return true;
+}
+
+// Renders every benchmark config offscreen with the benchmark camera in the shaded, normals and heatmap views,
+// and saves each as a PNG in dir (which must already exist). Also does the original fixed-step marcher on the polygons.
+static void saveBenchmarkScreenshots(const char *dir)
+{
+	// Offscreen at the benchmark size
+	camera.set_size(BenchWidth, BenchHeight);
+	glBindFramebuffer(GL_FRAMEBUFFER, benchFbo);
+	glViewport(0, 0, BenchWidth, BenchHeight);
+
+	const DisplayMode modes[] = { DisplayMode::Shaded, DisplayMode::Normals, DisplayMode::Heatmap };
+
+	// Original fixed-step marcher on the polygons too
+	std::vector<BenchConfig> configs = makeBenchConfigs();
+	for (const BenchConfig &config : makeBenchConfigs())
+	{
+		if (config.method == Method::FixedWrapped) { configs.push_back({ config.scene, Method::Fixed, config.eta }); }
+	}
+
+	for (const BenchConfig &config : configs)
+	{
+		scene = config.scene;
+		method = config.method;
+		eta = config.eta;
+
+		setBenchmarkCamera();
+
+		for (const DisplayMode mode : modes)
+		{
+			displayMode = mode;
+			drawScene();
+			if (!saveScreenshot(dir)) { return; }
+		}
+	}
 }
 
 // Window resized: update the camera's aspect ratio and redraw
