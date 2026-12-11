@@ -97,6 +97,37 @@ float solidAngle(vec3 x)
     return omega;
 }
 
+// Solid angle modulo 4pi in (-2pi, 2pi] with one atan2 instead of one per triangle (folllowing the authors implementation)
+// Each triangles atan2 arguments are multiplied together as complex numbers (which adds their angles)
+float solidAngleMod(vec3 x)
+{
+    vec3 d = uPolyCenter - x;
+    float ld = length(d);
+
+    vec3 a = uPoly[0] - x;
+    float la = length(a);
+
+    // x is real, y is imaginary
+    vec2 product = vec2(1.0, 0.0);
+
+    for (int i = 0; i < uPolyCount; i++)
+    {
+        vec3 b = uPoly[(i + 1) % uPolyCount] - x; // Next corner, wrapping to the first
+        float lb = length(b);
+
+        // Prevent overflow/underflow by normalizing after each multiplication
+        vec2 z = vec2(la * lb * ld + dot(a, b) * ld + dot(b, d) * la + dot(a, d) * lb, dot(a, cross(b, d)));
+        product = vec2(product.x * z.x - product.y * z.y, product.x * z.y + product.y * z.x);
+        product *= inversesqrt(dot(product, product));
+
+        // This b is nexts a
+        a = b;
+        la = lb;
+    }
+
+    return 2.0 * atan(product.y, product.x);
+}
+
 // Gradient of the solid angle (paper Eq. 11, Biot-Savart)
 // Exact, unlike finite differences, which break at the 4pi jumps of the solid angle
 vec3 solidAngleGrad(vec3 x)
@@ -263,7 +294,7 @@ float harnackTraceAngle(vec3 origin, vec3 dir, float tMin, float tMax)
         // Reached the wire (every level set meets here)
         if (radius < EPSILON) { return t; }
 
-        float fx = f(x);
+        float fx = solidAngleMod(x);
 
         // The nearest target levels below and above f
         float k = (fx - PHI) / PERIOD;
